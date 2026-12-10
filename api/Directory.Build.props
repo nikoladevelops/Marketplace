@@ -1,0 +1,13 @@
+<Project>
+  <!-- Applies to every project under api/. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- A nullable warning is a bug waiting to happen, so it fails the build. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Fail the restore when a package has a known vulnerability (the old app's NU1902). -->
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,35 @@
+# Development dependencies for the new API.
+# Start:  docker compose up -d      Stop: docker compose down
+# Wipe all data and start fresh:   docker compose down -v
+#
+# The API itself runs natively (dotnet run / F5); only its dependencies run here.
+
+name: marketplace
+
+services:
+  postgres:
+    # Exact version, so everyone runs the same database.
+    image: postgres:18.7
+    restart: unless-stopped
+    environment:
+      # Dev-only credentials. Override them in a root .env file if you like.
+      POSTGRES_DB: ${POSTGRES_DB:-marketplace}
+      POSTGRES_USER: ${POSTGRES_USER:-marketplace}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-marketplace_dev}
+    ports:
+      # host:container. 5433 so it never collides with the native Postgres on 5432.
+      # 127.0.0.1 keeps it reachable only from this machine, not from the network.
+      - "127.0.0.1:5433:5432"
+    volumes:
+      # Postgres 18+ images keep their data under /var/lib/postgresql
+      # (older images used /var/lib/postgresql/data).
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      # "ready" means Postgres accepts connections, not just that the process started.
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres-data:

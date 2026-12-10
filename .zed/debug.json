@@ -22,6 +22,24 @@
     "justMyCode": true
   },
   {
+    "label": "API: debug",
+    "adapter": "netcoredbg",
+    "request": "launch",
+    "build": {
+      "command": "dotnet",
+      "args": ["build"],
+      "cwd": "$ZED_WORKTREE_ROOT/api/src/Marketplace.Api"
+    },
+    "program": "$ZED_WORKTREE_ROOT/api/src/Marketplace.Api/bin/Debug/net11.0/Marketplace.Api.dll",
+    "cwd": "$ZED_WORKTREE_ROOT/api/src/Marketplace.Api",
+    "env": {
+      "ASPNETCORE_ENVIRONMENT": "Development",
+      "ASPNETCORE_URLS": "http://localhost:5080"
+    },
+    "stopAtEntry": false,
+    "justMyCode": true
+  },
+  {
     "label": "Attach to a running .NET process",
     "adapter": "netcoredbg",
     "request": "attach",
