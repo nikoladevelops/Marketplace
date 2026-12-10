@@ -1,0 +1,30 @@
+// Project settings, layered on top of your global ~/.config/zed/settings.json.
+{
+  // Keep build output, vendored libraries and uploaded images out of the
+  // file tree and search index. Less to index means less memory.
+  // (Setting this replaces Zed's default list, so the defaults are repeated.)
+  "file_scan_exclusions": [
+    "**/.git",
+    "**/.svn",
+    "**/.hg",
+    "**/.jj",
+    "**/CVS",
+    "**/.DS_Store",
+    "**/Thumbs.db",
+    "**/.classpath",
+    "**/.settings",
+    "**/bin",
+    "**/obj",
+    "**/.idea",
+    "**/.commandcode",
+    "**/node_modules",
+    "**/wwwroot/lib",
+    "**/wwwroot/uploads",
+    "**/wwwroot/seed-fallback"
+  ],
+  "languages": {
+    "CSharp": {
+      "tab_size": 4
+    }
+  }
+}
