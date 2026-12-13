@@ -1,26 +1,9 @@
 // Debug configurations. Start with F4 (or ctrl-shift-p -> "debugger: start").
 // netcoredbg is downloaded by the C# extension on first use.
 // Unlike `dotnet run`, the debugger does not read launchSettings.json,
-// so the environment and URL are set here explicitly.
+// so the environment and URL are set here explicitly. Start Postgres first
+// (task "Postgres: start") and the web app with the task "Web: dev server".
 [
-  {
-    "label": "Legacy app: debug",
-    "adapter": "netcoredbg",
-    "request": "launch",
-    "build": {
-      "command": "dotnet",
-      "args": ["build"],
-      "cwd": "$ZED_WORKTREE_ROOT/Marketplace"
-    },
-    "program": "$ZED_WORKTREE_ROOT/Marketplace/bin/Debug/net10.0/Marketplace.dll",
-    "cwd": "$ZED_WORKTREE_ROOT/Marketplace",
-    "env": {
-      "ASPNETCORE_ENVIRONMENT": "Development",
-      "ASPNETCORE_URLS": "http://localhost:5256"
-    },
-    "stopAtEntry": false,
-    "justMyCode": true
-  },
   {
     "label": "API: debug",
     "adapter": "netcoredbg",

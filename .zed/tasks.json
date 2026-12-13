@@ -1,84 +1,74 @@
 // Project tasks. Run them with: ctrl-shift-p -> "task: spawn" (or alt-shift-t).
-// The legacy MVC app reads Marketplace/.env from its working directory,
-// so every task runs from inside the Marketplace/ project folder.
+// Ctrl+F5 (global keymap) runs the task tagged "run".
 [
   {
-    "label": "Legacy app: run",
-    // Ctrl+F5 (global keymap) runs whichever task carries the "run" tag.
+    // The usual way to work: Postgres in Docker, then the API and the web app with hot reload.
+    // API on http://localhost:5080, web app on http://localhost:5173.
+    "label": "API + Web: run",
     "tags": ["run"],
-    "command": "dotnet run",
-    "cwd": "$ZED_WORKTREE_ROOT/Marketplace",
-    "use_new_terminal": false,
+    "command": "docker compose up -d --wait postgres && { (cd api/src/Marketplace.Api && dotnet watch) & (cd web && npm run dev) & wait; }",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "use_new_terminal": true,
     "allow_concurrent_runs": false,
     "reveal": "always"
   },
   {
-    "label": "Legacy app: watch (hot reload)",
-    "command": "dotnet watch",
-    "cwd": "$ZED_WORKTREE_ROOT/Marketplace",
-    "allow_concurrent_runs": false,
-    "reveal": "always"
-  },
-  {
-    "label": "Legacy app: setup (migrate + seed roles, users, categories)",
-    "command": "dotnet run -- setup",
-    "cwd": "$ZED_WORKTREE_ROOT/Marketplace"
-  },
-  {
-    "label": "Legacy app: seed 25 demo ads",
-    "command": "dotnet run -- seed:demo --count 25",
-    "cwd": "$ZED_WORKTREE_ROOT/Marketplace"
-  },
-  {
-    "label": "Legacy app: build",
-    "command": "dotnet build",
-    "cwd": "$ZED_WORKTREE_ROOT/Marketplace"
-  },
-  {
-    "label": "Postgres (native): start",
-    "command": "sudo systemctl start postgresql && systemctl status postgresql --no-pager | head -5"
-  },
-  {
-    "label": "Postgres (native): stop",
-    "command": "sudo systemctl stop postgresql"
-  },
-  {
-    // Uses the "http" profile in launchSettings.json (port 5080, opens /health).
     "label": "API: watch (hot reload)",
-    "command": "dotnet watch",
-    "cwd": "$ZED_WORKTREE_ROOT/api/src/Marketplace.Api",
+    "command": "docker compose up -d --wait postgres && cd api/src/Marketplace.Api && dotnet watch",
+    "cwd": "$ZED_WORKTREE_ROOT",
     "allow_concurrent_runs": false,
     "reveal": "always"
   },
   {
-    "label": "API: test",
+    "label": "Web: dev server",
+    "command": "npm run dev",
+    "cwd": "$ZED_WORKTREE_ROOT/web",
+    "allow_concurrent_runs": false,
+    "reveal": "always"
+  },
+  {
+    "label": "Postgres: start (Docker, localhost:5433)",
+    "command": "docker compose up -d --wait postgres",
+    "cwd": "$ZED_WORKTREE_ROOT"
+  },
+  {
+    "label": "Seed demo ads (30)",
+    "command": "dotnet run -- seed:demo --count 30",
+    "cwd": "$ZED_WORKTREE_ROOT/api/src/Marketplace.Api"
+  },
+  {
+    "label": "API: test (needs Docker)",
     "command": "dotnet test",
     "cwd": "$ZED_WORKTREE_ROOT/api"
   },
   {
-    "label": "API: build",
-    "command": "dotnet build",
-    "cwd": "$ZED_WORKTREE_ROOT/api"
+    "label": "Web: check, type-check and test",
+    "command": "npx vp check && npx tsc -b && npx vp test run",
+    "cwd": "$ZED_WORKTREE_ROOT/web"
   },
   {
-    // Starts the new API's dependencies (docker-compose.yml) and waits until healthy.
-    "label": "Docker deps: up",
-    "command": "docker compose up -d --wait && docker compose ps",
+    "label": "Web: regenerate API client (API running)",
+    "command": "npm run api:sync",
+    "cwd": "$ZED_WORKTREE_ROOT/web"
+  },
+  {
+    // The whole app in Docker, like on a server: http://localhost:8080 (see .env).
+    "label": "Docker: full app (./setup.sh)",
+    "command": "./setup.sh",
     "cwd": "$ZED_WORKTREE_ROOT"
   },
   {
-    // Stops and removes the containers. Data stays in the volume.
-    "label": "Docker deps: down",
+    "label": "Docker: stop everything (data is kept)",
     "command": "docker compose down",
     "cwd": "$ZED_WORKTREE_ROOT"
   },
   {
-    "label": "Docker deps: logs",
+    "label": "Docker: logs",
     "command": "docker compose logs -f --tail 100",
     "cwd": "$ZED_WORKTREE_ROOT"
   },
   {
-    "label": "Docker deps: psql shell",
+    "label": "Docker: psql shell",
     "command": "docker compose exec postgres psql -U marketplace -d marketplace",
     "cwd": "$ZED_WORKTREE_ROOT"
   }

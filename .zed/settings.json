@@ -18,9 +18,9 @@
     "**/.idea",
     "**/.commandcode",
     "**/node_modules",
-    "**/wwwroot/lib",
-    "**/wwwroot/uploads",
-    "**/wwwroot/seed-fallback"
+    "**/dist",
+    "**/uploads",
+    "web/src/routeTree.gen.ts"
   ],
   "languages": {
     "CSharp": {
