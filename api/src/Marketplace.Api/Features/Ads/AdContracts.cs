@@ -65,8 +65,8 @@ public sealed record AdWriteRequest(
     // The same request with invisible characters removed (see TextRules.Clean).
     public AdWriteRequest Cleaned() => this with
     {
-        Title = TextRules.Clean(Title),
+        Title = TextRules.CleanLine(Title),
         Description = TextRules.Clean(Description),
-        Location = TextRules.Clean(Location),
+        Location = TextRules.CleanLine(Location),
     };
 }

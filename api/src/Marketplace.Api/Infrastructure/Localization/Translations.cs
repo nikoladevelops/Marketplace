@@ -20,7 +20,9 @@ public static partial class Translations
         ["Your session has expired. Please sign in again."] = "Сесията ви изтече. Моля, влезте отново.",
         ["Wrong user name or password."] = "Грешно потребителско име или парола.",
         ["Please complete the security check and try again."] = "Моля, изчакайте проверката за сигурност и опитайте отново.",
-        ["Use letters, digits, '_', '-' or '.'."] = "Използвайте букви, цифри, „_“, „-“ или „.“.",
+        ["Use letters and digits, with '_', '-' or '.' only between them."] = "Използвайте букви и цифри; „_“, „-“ и „.“ само между тях.",
+        ["This user name is reserved. Please choose another one."] = "Това потребителско име е запазено. Моля, изберете друго.",
+        ["Enter a valid email address."] = "Въведете валиден имейл адрес.",
         ["You cannot do this to your own account."] = "Не можете да направите това със собствения си профил.",
         ["Administrators can only be changed from the server command line (dotnet run -- user:remove-role)."] =
             "Администраторите се променят само от командния ред на сървъра (dotnet run -- user:remove-role).",
@@ -87,6 +89,9 @@ public static partial class Translations
         ["You already reported this chat."] = "Вече докладвахте този разговор.",
         ["📞 My phone number: {0}"] = "📞 Моят телефон: {0}",
 
+        // ---- two requests at the same moment (ConflictExceptionHandler)
+        ["Someone changed this at the same moment. Please reload the page and try again."] = "Някой промени това в същия момент. Презаредете страницата и опитайте отново.",
+
         // ---- admin
         ["No such report."] = "Няма такъв сигнал.",
         ["This report was already resolved."] = "Този сигнал вече е разгледан.",
@@ -108,6 +113,7 @@ public static partial class Translations
         ["Passwords must have at least one lowercase ('a'-'z')."] = "Паролата трябва да съдържа поне една малка латинска буква.",
         ["Passwords must have at least one uppercase ('A'-'Z')."] = "Паролата трябва да съдържа поне една главна латинска буква.",
         ["Incorrect password."] = "Грешна парола.",
+        ["The new password must be different from the current one."] = "Новата парола трябва да е различна от текущата.",
     };
 
     // The property names ASP.NET Core puts into its validation messages.

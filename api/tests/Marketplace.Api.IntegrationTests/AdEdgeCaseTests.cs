@@ -27,6 +27,30 @@ public sealed class AdEdgeCaseTests(ApiFactory factory) : IClassFixture<ApiFacto
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
+    // PostgreSQL refuses text containing a NUL character, so it must never reach a query.
+    [Theory]
+    [InlineData("/api/ads?q=%00")]
+    [InlineData("/api/ads?q=phone%00")]
+    [InlineData("/api/ads?location=Sofia%00")]
+    [InlineData("/api/ads?q=%00&sort=Relevance")]
+    public async Task Control_characters_in_a_search_are_ignored(string url)
+    {
+        var response = await factory.CreateClient().GetAsync(url);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("\0")]
+    [InlineData("seller\0")]
+    [InlineData("\0@example.com")]
+    public async Task Control_characters_in_a_login_give_the_normal_wrong_password_answer(string login)
+    {
+        var response = await factory.CreateClient().PostAsJsonAsync("/api/auth/login", new { login, password = "Wrong-Passw0rd!" });
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
     [Fact]
     public async Task Huge_page_numbers_in_admin_lists_do_not_crash()
     {

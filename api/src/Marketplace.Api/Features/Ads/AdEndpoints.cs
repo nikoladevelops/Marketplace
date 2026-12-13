@@ -33,7 +33,10 @@ public static class AdEndpoints
         var (page, pageSize) = Paging.Normalize(query.Page, query.PageSize, DefaultPageSize, MaxPageSize);
 
         IQueryable<Ad> ads = db.Ads.AsNoTracking().PubliclyVisible();
-        string? term = string.IsNullOrWhiteSpace(query.Q) ? null : query.Q.Trim();
+        // Cleaned like everything users type (a NUL character would make PostgreSQL reject the query),
+        // and cut to a sensible length: comparing a 20 000 character text against every title is slow.
+        string? term = Shorten(TextRules.CleanLine(query.Q), MaxSearchLength) is { Length: > 0 } cleaned ? cleaned : null;
+        string location = Shorten(TextRules.CleanLine(query.Location), Ad.LocationMax);
 
         if (term is not null)
         {
@@ -45,9 +48,9 @@ public static class AdEndpoints
             ads = ads.Where(a => a.CategoryId == query.CategoryId);
         }
 
-        if (!string.IsNullOrWhiteSpace(query.Location))
+        if (location.Length > 0)
         {
-            string like = AdQueries.LikeContains(query.Location.Trim());
+            string like = AdQueries.LikeContains(location);
             ads = ads.Where(a => EF.Functions.ILike(a.Location, like, @"\"));
         }
 
@@ -271,11 +274,17 @@ public static class AdEndpoints
         return TypedResults.NoContent();
     }
 
+    private const int MaxSearchLength = 100;
+
+    // Never cuts an emoji (two UTF-16 characters) in half.
+    private static string Shorten(string text, int maxLength) =>
+        text.Length <= maxLength ? text : text[..(char.IsHighSurrogate(text[maxLength - 1]) ? maxLength - 1 : maxLength)];
+
     private static void Apply(Ad ad, AdWriteRequest r)
     {
         ad.Title = r.Title;
         ad.Description = r.Description;
-        ad.Price = decimal.Round(r.Price, 2);
+        ad.Price = decimal.Round(r.Price, 2, MidpointRounding.AwayFromZero);
         ad.Location = r.Location;
         ad.Latitude = r.Latitude;
         ad.Longitude = r.Longitude;
@@ -292,7 +301,7 @@ public static class AdEndpoints
             errors["title"] = [$"The title needs at least {Ad.TitleMin} visible characters."];
         }
 
-        if (r.Description.Length < Ad.DescriptionMin)
+        if (TextRules.VisibleLength(r.Description) < Ad.DescriptionMin)
         {
             errors["description"] = [$"The description needs at least {Ad.DescriptionMin} visible characters."];
         }

@@ -15,8 +15,9 @@ using Microsoft.Extensions.Options;
 namespace Marketplace.Api.Features.Auth;
 
 public sealed record RegisterRequest(
-    [property: Required, StringLength(15, MinimumLength = 3), RegularExpression("^[a-zA-Z0-9_.-]+$", ErrorMessage = "Use letters, digits, '_', '-' or '.'.")] string UserName,
-    [property: Required, EmailAddress, StringLength(100)] string Email,
+    // Letters and digits; '_', '-' and '.' only between them ("ivan.petrov", not "..." or "-ivan-").
+    [property: Required, StringLength(15, MinimumLength = 3), RegularExpression("^[a-zA-Z0-9]+([_.-][a-zA-Z0-9]+)*$", ErrorMessage = "Use letters and digits, with '_', '-' or '.' only between them.")] string UserName,
+    [property: Required, StringLength(100)] string Email,
     [property: Required, StringLength(100, MinimumLength = 8)] string Password,
     ProofOfWork? Proof);
 
@@ -66,13 +67,26 @@ public static class AuthEndpoints
     private static async Task<IResult> RegisterAsync(
         RegisterRequest request, Challenges challenges, UserManager<AppUser> users, AppDbContext db, IFileStorage storage)
     {
+        string userName = request.UserName.Trim(), email = request.Email.Trim();
+
+        if (!TextRules.IsEmail(email))
+        {
+            return Problems.Validation("email", "Enter a valid email address.");
+        }
+
+        if (IsReservedUserName(userName))
+        {
+            return Problems.Validation("userName", "This user name is reserved. Please choose another one.");
+        }
+
         // Every registration costs the client about a second of work: cheap for a person, expensive for a bot.
+        // Checked after the cheap checks above, so a typo does not waste the solved challenge.
         if (!challenges.TryUse(request.Proof))
         {
             return ChallengeRequired();
         }
 
-        var user = new AppUser { UserName = request.UserName.Trim(), Email = request.Email.Trim() };
+        var user = new AppUser { UserName = userName, Email = email };
 
         IdentityResult result = await users.CreateAsync(user, request.Password);
 
@@ -88,10 +102,20 @@ public static class AuthEndpoints
         return TypedResults.Created("/api/auth/me", me);
     }
 
+    // Names that would pass for the site's staff in a chat: "admin_7", "Support", "the.moderator".
+    // Separators are ignored, so "ad-min" counts too. Existing accounts (the seeded "admin") are not affected.
+    private static readonly string[] ReservedWords = ["admin", "moderator", "support", "marketplace", "official"];
+
+    private static bool IsReservedUserName(string userName)
+    {
+        string letters = new string(userName.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+        return ReservedWords.Any(letters.Contains);
+    }
+
     private static async Task<IResult> LoginAsync(
         LoginRequest request, bool? useCookies, Challenges challenges, SignInManager<AppUser> signIn, UserManager<AppUser> users, AppDbContext db)
     {
-        string login = request.Login.Trim();
+        string login = TextRules.Clean(request.Login);
         AppUser? user = login.Contains('@') ? await users.FindByEmailAsync(login) : await users.FindByNameAsync(login);
 
         // Same message for "no such user" and "wrong password", so nobody can probe which accounts exist.

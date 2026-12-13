@@ -39,6 +39,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
         b.Entity<AppUser>(e =>
         {
+            // Identity checks that an email is free in code, but two registrations at the same moment
+            // both pass that check. Only a unique index stops the second one; with two equal emails
+            // every later lookup by email (sign-in included) would fail.
+            e.HasIndex(u => u.NormalizedEmail).HasDatabaseName("EmailIndex").IsUnique();
             e.Property(u => u.Description).HasMaxLength(250);
             e.Property(u => u.AvatarKey).HasMaxLength(200);
             e.Property(u => u.BanReason).HasMaxLength(500);

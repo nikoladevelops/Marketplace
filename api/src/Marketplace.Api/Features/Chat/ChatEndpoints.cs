@@ -137,7 +137,7 @@ public static class ChatEndpoints
 
         string description = TextRules.Clean(request.Description);
 
-        if (description.Length < ChatReport.DescriptionMin)
+        if (TextRules.VisibleLength(description) < ChatReport.DescriptionMin)
         {
             return Problems.Validation("description", $"Describe what happened in at least {ChatReport.DescriptionMin} characters.");
         }

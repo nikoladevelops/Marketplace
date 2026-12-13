@@ -15,6 +15,7 @@ using Marketplace.Api.Features.Uploads;
 using Marketplace.Api.Infrastructure.Auth;
 using Marketplace.Api.Infrastructure.Cli;
 using Marketplace.Api.Infrastructure.Database;
+using Marketplace.Api.Infrastructure.Errors;
 using Marketplace.Api.Infrastructure.Localization;
 using Marketplace.Api.Infrastructure.Seeding;
 using Marketplace.Api.Infrastructure.Storage;
@@ -84,6 +85,7 @@ if (!string.IsNullOrWhiteSpace(keyCertificatePath))
 
 // ---------- HTTP basics ----------
 // Every error response passes through here, so its messages can be translated (Accept-Language: bg).
+builder.Services.AddExceptionHandler<ConflictExceptionHandler>();
 builder.Services.AddProblemDetails(o => o.CustomizeProblemDetails = ctx => Translations.Apply(ctx.ProblemDetails, ctx.HttpContext));
 builder.Services.AddValidation();
 builder.Services.ConfigureHttpJsonOptions(o =>

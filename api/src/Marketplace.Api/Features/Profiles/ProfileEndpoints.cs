@@ -232,6 +232,14 @@ public static class ProfileEndpoints
     private static async Task<Results<NoContent, ValidationProblem>> ChangePasswordAsync(
         ChangePasswordRequest request, HttpContext http, UserManager<AppUser> users, SignInManager<AppUser> signIn, UserSessions sessions)
     {
+        if (request.NewPassword == request.CurrentPassword)
+        {
+            return TypedResults.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["newPassword"] = ["The new password must be different from the current one."],
+            });
+        }
+
         AppUser user = (await users.FindByIdAsync(http.User.GetUserId()))!;
         IdentityResult result = await users.ChangePasswordAsync(user, request.CurrentPassword, request.NewPassword);
 

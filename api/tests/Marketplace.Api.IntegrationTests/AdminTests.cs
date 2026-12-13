@@ -45,6 +45,34 @@ public sealed class AdminTests(ApiFactory factory) : IClassFixture<ApiFactory>
         login.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
+    [Fact]
+    public async Task A_suspended_users_ads_and_chats_disappear_until_the_suspension_is_lifted()
+    {
+        TestUser admin = await factory.CreateUserAsync(Roles.Admin);
+        TestUser seller = await factory.CreateUserAsync();
+        TestUser buyer = await factory.CreateUserAsync();
+        string title = "Hidden " + Guid.NewGuid().ToString("N")[..10];
+        AdDto ad = await seller.Client.CreateAdAsync(title);
+        string messages = $"/api/chat/threads/{ad.Id}/{seller.UserName}/messages";
+        (await buyer.Client.PostAsJsonAsync(messages, new { body = "Is it still available?" })).EnsureSuccessStatusCode();
+
+        (await admin.Client.PostAsJsonAsync($"/api/admin/users/{seller.Id}/ban", new { reason = "Scam" })).EnsureSuccessStatusCode();
+
+        (await SearchAsync(buyer.Client, title)).ShouldBeEmpty();
+        (await factory.CreateClient().GetAsync($"/api/ads/{ad.Id}")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await buyer.Client.GetAsync($"/api/ads/{ad.Id}")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await admin.Client.GetAsync($"/api/ads/{ad.Id}")).StatusCode.ShouldBe(HttpStatusCode.OK, "admins still see it to review it");
+        (await buyer.Client.PostAsJsonAsync(messages, new { body = "Hello?" })).IsSuccessStatusCode.ShouldBeFalse();
+
+        (await admin.Client.PostAsync($"/api/admin/users/{seller.Id}/unban", null)).EnsureSuccessStatusCode();
+
+        (await SearchAsync(buyer.Client, title)).Select(a => a.Id).ShouldBe([ad.Id]);
+        (await buyer.Client.PostAsJsonAsync(messages, new { body = "Hello again" })).EnsureSuccessStatusCode();
+    }
+
+    private static async Task<List<AdSummaryDto>> SearchAsync(HttpClient client, string query) =>
+        (await client.GetFromJsonAsync<PagedDto<AdSummaryDto>>($"/api/ads?q={Uri.EscapeDataString(query)}"))!.Items;
+
     // One compromised admin account must not be able to lock the other admins out
     // (for example by demoting them first and banning them afterwards).
     [Fact]
