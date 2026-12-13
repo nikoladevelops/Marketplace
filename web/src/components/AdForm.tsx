@@ -215,6 +215,8 @@ export function AdForm({
                 accept="image/jpeg,image/png,image/webp"
                 multiple
                 className="sr-only"
+                // One batch at a time: the free slots are counted when the batch starts.
+                disabled={upload.isPending}
                 onChange={(e) => {
                   void addFiles(e.target.files);
                   e.target.value = '';
@@ -315,7 +317,13 @@ export function AdForm({
       {formError && <ErrorBox>{formError}</ErrorBox>}
 
       <div className="flex justify-end">
-        <Button type="submit" loading={submitting} className="w-full px-8 sm:w-auto">
+        <Button
+          type="submit"
+          loading={submitting}
+          // A photo that is still uploading would be missing from the ad.
+          disabled={upload.isPending || ai.isPending}
+          className="w-full px-8 sm:w-auto"
+        >
           {submitLabel}
         </Button>
       </div>

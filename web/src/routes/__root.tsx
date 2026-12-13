@@ -2,11 +2,13 @@ import type { QueryClient } from '@tanstack/react-query';
 import { Link, Outlet, createRootRouteWithContext } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { Header } from '@/components/Header';
+import { PageError } from '@/components/PageError';
 import { ChatProvider } from '@/lib/chat';
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: RootLayout,
   notFoundComponent: NotFound,
+  errorComponent: PageError,
 });
 
 function RootLayout() {

@@ -89,7 +89,9 @@ function SearchBox({ className }: { className: string }) {
   const search = useRouterState({ select: (s) => s.location.search as { q?: string } });
   const [q, setQ] = useState(search.q ?? '');
 
-  useEffect(() => setQ(search.q ?? ''), [search.q]);
+  useEffect(() => {
+    setQ(search.q ?? '');
+  }, [search.q]);
 
   function onSearch(e: FormEvent) {
     e.preventDefault();

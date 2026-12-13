@@ -104,7 +104,7 @@ function ReportRow({ report: r, onOpen }: { report: ReportResponse; onOpen: () =
             values={{ reporter: r.reporterUserName, reported: r.reportedUserName, ad: r.adTitle }}
             components={{
               b: <span className="font-medium" />,
-              link: (
+              a: (
                 <Link
                   to="/ads/$adId"
                   params={{ adId: String(r.adId) }}

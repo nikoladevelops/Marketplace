@@ -4,6 +4,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/inter';
 import { ApiError } from './api/fetcher';
+import { PageError } from './components/PageError';
 import { i18n } from './i18n';
 import { currentUserQuery } from './lib/auth';
 import { routeTree } from './routeTree.gen';
@@ -42,6 +43,7 @@ const router = createRouter({
   context: { queryClient },
   defaultPreload: 'intent',
   scrollRestoration: true,
+  defaultErrorComponent: PageError,
 });
 
 declare module '@tanstack/react-router' {

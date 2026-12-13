@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { formErrors } from '@/lib/forms';
-import { limits } from '@/lib/limits';
+import { limits, userNamePattern } from '@/lib/limits';
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
@@ -30,6 +30,8 @@ function Register() {
     e.preventDefault();
     setErrors({});
 
+    if (!userNamePattern.test(form.userName.trim()))
+      return setErrors({ userName: t('register.userNameInvalid') });
     if (form.password !== form.confirm) return setErrors({ confirm: t('register.mismatch') });
     if (!form.terms) return setErrors({ form: t('register.needTerms') });
 
@@ -83,6 +85,7 @@ function Register() {
               value={form.email}
               onChange={set('email')}
               required
+              maxLength={limits.email}
             />
           </Field>
           <Field
@@ -96,7 +99,8 @@ function Register() {
               value={form.password}
               onChange={set('password')}
               required
-              minLength={8}
+              minLength={limits.password.min}
+              maxLength={limits.password.max}
             />
           </Field>
           <Field label={t('register.confirm')} error={errors.confirm}>
@@ -106,6 +110,7 @@ function Register() {
               value={form.confirm}
               onChange={set('confirm')}
               required
+              maxLength={limits.password.max}
             />
           </Field>
           <label className="flex items-center gap-2 text-sm">
@@ -119,7 +124,7 @@ function Register() {
               <Trans
                 i18nKey="register.terms"
                 components={{
-                  link: (
+                  a: (
                     <Link
                       to="/privacy"
                       target="_blank"

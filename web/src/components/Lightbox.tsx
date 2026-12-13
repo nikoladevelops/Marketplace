@@ -49,7 +49,9 @@ export function Lightbox({
     return () => void (root.style.overflow = '');
   }, []);
 
-  useEffect(() => setView(fit), [index]);
+  useEffect(() => {
+    setView(fit);
+  }, [index]);
 
   const go = useCallback(
     (step: number) => onIndexChange((index + step + images.length) % images.length),

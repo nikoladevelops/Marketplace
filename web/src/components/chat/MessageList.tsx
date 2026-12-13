@@ -35,7 +35,11 @@ export function MessageList({
     }
   }, [newest?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useLayoutEffect(() => bottomRef.current?.scrollIntoView({ block: 'end' }), [newest?.id]);
+  // Block body on purpose: newer browsers return a Promise from scrollIntoView, and React would try
+  // to call whatever an effect returns as its clean-up function.
+  useLayoutEffect(() => {
+    bottomRef.current?.scrollIntoView({ block: 'end' });
+  }, [newest?.id]);
 
   async function loadOlder() {
     const oldest = messages[0];

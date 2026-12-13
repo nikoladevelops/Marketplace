@@ -4,9 +4,10 @@ import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite-plus';
 
-// The API runs on http://localhost:5080. In development the Vite server forwards these paths to it,
-// so the browser sees ONE origin: cookies just work and no CORS setup is needed.
-const api = 'http://localhost:5080';
+// The API runs on http://localhost:5080 (or API_URL, e.g. the Docker setup on http://localhost:8080).
+// In development the Vite server forwards these paths to it, so the browser sees ONE origin:
+// cookies just work and no CORS setup is needed.
+const api = process.env.API_URL ?? 'http://localhost:5080';
 
 export default defineConfig({
   plugins: [

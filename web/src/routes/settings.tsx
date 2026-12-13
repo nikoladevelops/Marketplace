@@ -73,8 +73,11 @@ function AvatarCard({ userName, avatarUrl }: { userName: string; avatarUrl?: str
               type="file"
               accept="image/jpeg,image/png,image/webp"
               className="sr-only"
+              disabled={upload.isPending}
               onChange={async (e) => {
                 const file = e.target.files?.[0];
+                // Cleared at once, so choosing the same photo again (after removing it) uploads it again.
+                e.target.value = '';
                 if (file) {
                   await upload.mutateAsync({ data: { file } }).catch(() => undefined);
                   await refresh();
@@ -204,7 +207,9 @@ function PasswordCard() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [done, setDone] = useState(false);
 
-  useEffect(() => setDone(false), [form]);
+  useEffect(() => {
+    setDone(false);
+  }, [form]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -227,6 +232,7 @@ function PasswordCard() {
             type="password"
             autoComplete="current-password"
             value={form.currentPassword}
+            maxLength={limits.password.max}
             onChange={(e) => setForm({ ...form, currentPassword: e.target.value })}
           />
         </Field>
@@ -235,6 +241,8 @@ function PasswordCard() {
             type="password"
             autoComplete="new-password"
             value={form.newPassword}
+            minLength={limits.password.min}
+            maxLength={limits.password.max}
             onChange={(e) => setForm({ ...form, newPassword: e.target.value })}
           />
         </Field>

@@ -1,7 +1,10 @@
 import { useTranslation } from 'react-i18next';
 import { twMerge } from 'tailwind-merge';
 import {
+  createContext,
+  useContext,
   useEffect,
+  useId,
   useRef,
   useState,
   type ButtonHTMLAttributes,
@@ -59,19 +62,30 @@ export function Button({
 const fieldClass =
   'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm shadow-sm placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:bg-slate-50';
 
+// Inside a <Field>, a control gets the id its label points to, and is described by the field's hint
+// or error. Screen readers then announce "Title" as the name and the hint or error after it.
+const FieldContext = createContext<{ id: string; noteId?: string; invalid: boolean } | null>(null);
+
+function useFieldProps() {
+  const field = useContext(FieldContext);
+  return field
+    ? { id: field.id, 'aria-describedby': field.noteId, 'aria-invalid': field.invalid || undefined }
+    : {};
+}
+
 export const Input = ({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) => (
-  <input {...props} className={cn(fieldClass, className)} />
+  <input {...useFieldProps()} {...props} className={cn(fieldClass, className)} />
 );
 
 export const Textarea = ({ className, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) => (
-  <textarea {...props} className={cn(fieldClass, 'min-h-28', className)} />
+  <textarea {...useFieldProps()} {...props} className={cn(fieldClass, 'min-h-28', className)} />
 );
 
 export const Select = ({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) => (
-  <select {...props} className={cn(fieldClass, 'pr-8', className)} />
+  <select {...useFieldProps()} {...props} className={cn(fieldClass, 'pr-8', className)} />
 );
 
-// Label + control + error/hint line.
+// Label + one control (Input, Textarea or Select) + error or hint line.
 export function Field({
   label,
   error,
@@ -83,16 +97,24 @@ export function Field({
   hint?: ReactNode;
   children: ReactNode;
 }) {
+  const id = useId();
+  const noteId = error || hint ? `${id}-note` : undefined;
   return (
-    <label className="block space-y-1.5">
-      <span className="text-sm font-medium text-ink">{label}</span>
-      {children}
+    <div className="space-y-1.5">
+      <label htmlFor={id} className="block text-sm font-medium text-ink">
+        {label}
+      </label>
+      <FieldContext value={{ id, noteId, invalid: Boolean(error) }}>{children}</FieldContext>
       {error ? (
-        <span className="block text-sm text-red-600">{error}</span>
+        <p id={noteId} className="text-sm text-red-600">
+          {error}
+        </p>
       ) : hint ? (
-        <span className="block text-xs text-muted">{hint}</span>
+        <p id={noteId} className="text-xs text-muted">
+          {hint}
+        </p>
       ) : null}
-    </label>
+    </div>
   );
 }
 
@@ -215,12 +237,15 @@ export function Avatar({
   name: string;
   size?: number;
 }) {
-  return url ? (
+  // A missing file (deleted, or a restored backup without photos) shows the initial, not a broken image.
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  return url && url !== failedUrl ? (
     <img
       src={url}
       alt=""
       width={size}
       height={size}
+      onError={() => setFailedUrl(url)}
       className="shrink-0 rounded-full object-cover"
       style={{ width: size, height: size }}
     />
