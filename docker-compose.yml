@@ -1,10 +1,27 @@
-# Development dependencies for the new API.
-# Start:  docker compose up -d      Stop: docker compose down
-# Wipe all data and start fresh:   docker compose down -v
+# The whole marketplace in Docker. Settings come from .env (copy .env.example).
 #
-# The API itself runs natively (dotnet run / F5); only its dependencies run here.
+#   ./setup.sh                          first time: creates .env, builds and starts everything
+#   docker compose up -d --build        start or update
+#   docker compose down                 stop (data is kept)
+#   docker compose down -v              stop and delete ALL data (database and photos)
+#   docker compose up -d --wait postgres
+#                                       only the database, for running the API with dotnet run / Rider
 
 name: marketplace
+
+# Settings shared by the API and the one-shot setup container.
+x-api-environment: &api-environment
+  ASPNETCORE_ENVIRONMENT: Production
+  ConnectionStrings__Marketplace: Host=postgres;Port=5432;Database=${POSTGRES_DB:-marketplace};Username=${POSTGRES_USER:-marketplace};Password=${POSTGRES_PASSWORD:-marketplace_dev}
+  # Caddy (the "web" container) is the only proxy whose X-Forwarded-For header is believed.
+  ReverseProxy__TrustedNetworks__0: ${EDGE_SUBNET:-172.31.240.0/24}
+  Seed__DevUsers: ${DEMO_DATA:-true}
+  Seed__DevPassword: ${DEMO_PASSWORD:-Passw0rd!}
+  Seed__DemoAds: ${DEMO_ADS:-30}
+  Ai__Endpoint: ${Ai__Endpoint:-}
+  Ai__ApiKey: ${Ai__ApiKey:-}
+  Ai__Model: ${Ai__Model:-}
+  Ai__ReasoningEffort: ${Ai__ReasoningEffort-None}
 
 services:
   postgres:
@@ -12,24 +29,87 @@ services:
     image: postgres:18.7
     restart: unless-stopped
     environment:
-      # Dev-only credentials. Override them in a root .env file if you like.
       POSTGRES_DB: ${POSTGRES_DB:-marketplace}
       POSTGRES_USER: ${POSTGRES_USER:-marketplace}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-marketplace_dev}
     ports:
-      # host:container. 5433 so it never collides with the native Postgres on 5432.
-      # 127.0.0.1 keeps it reachable only from this machine, not from the network.
-      - "127.0.0.1:5433:5432"
+      # Only for the API running outside Docker (dotnet run). 127.0.0.1: not reachable from the network.
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     volumes:
-      # Postgres 18+ images keep their data under /var/lib/postgresql
-      # (older images used /var/lib/postgresql/data).
+      # Postgres 18+ keeps its data under /var/lib/postgresql (older images used .../data).
       - postgres-data:/var/lib/postgresql
     healthcheck:
-      # "ready" means Postgres accepts connections, not just that the process started.
+      # "Ready" means it accepts connections, not just that the process started.
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 3s
       retries: 10
 
+  # Runs once before the API: updates the database schema and, with DEMO_DATA=true, creates the
+  # test accounts and demo ads. Safe to repeat: existing data is kept.
+  setup:
+    build: ./api
+    image: marketplace-api
+    command: ["setup"]
+    environment: *api-environment
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: ./api
+    image: marketplace-api
+    restart: unless-stopped
+    environment: *api-environment
+    volumes:
+      - uploads:/data/uploads
+    extra_hosts:
+      # Lets the API reach LM Studio running on this machine (see Ai:Endpoint in .env.example).
+      - "host.docker.internal:host-gateway"
+    networks: [default, edge]
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "dotnet", "Marketplace.Api.dll", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  web:
+    build: ./web
+    image: marketplace-web
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "${HTTP_PORT:-8080}:80"
+      - "${HTTPS_PORT:-8443}:443"
+    volumes:
+      # HTTPS certificates, kept across restarts.
+      - caddy-data:/data
+    networks: [edge]
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+networks:
+  # Between Caddy and the API. A fixed address range, so the API knows which proxy to trust.
+  edge:
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:-172.31.240.0/24}
+
 volumes:
   postgres-data:
+  uploads:
+  caddy-data:

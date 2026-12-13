@@ -1,0 +1,53 @@
+# Caddy serves the built React app and forwards API calls to the API container, so the browser
+# sees one site: the sign-in cookie just works and no CORS setup is needed.
+#
+# SITE_ADDRESS (from .env):
+#   ":80"                    plain HTTP, for trying it out on your machine (the default)
+#   "market.example.com"     a real domain: Caddy gets and renews an HTTPS certificate by itself
+
+{
+	# Nothing reconfigures Caddy at runtime, so its admin endpoint stays off.
+	admin off
+}
+
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), microphone=(), payment=()"
+		-Server
+	}
+
+	# Caddy replaces any X-Forwarded-For sent by the client with the real address,
+	# and the API only trusts that header from this proxy (ReverseProxy:TrustedNetworks).
+	@api path /api/* /hubs/* /files/* /health
+	handle @api {
+		reverse_proxy api:8080
+	}
+
+	handle {
+		root * /srv
+
+		# Only our own scripts can run. Styles may be inline (the map library sets them),
+		# images may come from the OpenStreetMap tile servers.
+		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.tile.openstreetmap.org; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+
+		# File names in /assets contain a hash of their content, so they can be cached forever.
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		@page not path /assets/*
+		header @page Cache-Control "no-cache"
+
+		# Every other path is a page of the single-page app.
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# Docker's health check asks this port whether Caddy is up.
+:8081 {
+	respond "ok"
+}
