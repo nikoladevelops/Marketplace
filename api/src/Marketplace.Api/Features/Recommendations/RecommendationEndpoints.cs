@@ -19,7 +19,8 @@ public static class RecommendationEndpoints
 {
     public static void MapRecommendationEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/recommendations", RecommendAsync).WithName("GetRecommendations").WithTags("Recommendations");
+        app.MapPost("/api/recommendations", RecommendAsync).WithName("GetRecommendations").WithTags("Recommendations")
+            .RequireRateLimiting(RateLimits.Searches);
     }
 
     private static async Task<Ok<List<AdSummary>>> RecommendAsync(

@@ -215,22 +215,6 @@ public sealed class AdTests(ApiFactory factory) : IClassFixture<ApiFactory>
         search.Items.ShouldNotContain(a => a.Id == ad.Id);
     }
 
-    [Fact]
-    public async Task Contact_details_are_censored_for_visitors_and_shown_to_signed_in_users()
-    {
-        TestUser owner = await factory.CreateUserAsync(phone: "0888123456", showPhone: true);
-        TestUser buyer = await factory.CreateUserAsync();
-        AdDto ad = await owner.Client.CreateAdAsync();
-
-        AdDto asVisitor = await (await factory.CreateClient().GetAsync($"/api/ads/{ad.Id}")).ReadAsync<AdDto>();
-        AdDto asBuyer = await (await buyer.Client.GetAsync($"/api/ads/{ad.Id}")).ReadAsync<AdDto>();
-
-        asVisitor.Owner.Phone!.IsCensored.ShouldBeTrue();
-        asVisitor.Owner.Phone.Value.ShouldBe("•••••••456");
-        asBuyer.Owner.Phone.ShouldBe(new ContactDto("0888123456", false));
-        asBuyer.Owner.Email.ShouldBeNull(); // ShowEmail is off by default
-    }
-
     private static Ad FillerAd(string ownerId, int i) => new()
     {
         OwnerId = ownerId, Title = $"Filler {i}", Description = "Filler ad used to reach the limit.", Price = 5, Location = "Sofia", CategoryId = 1,

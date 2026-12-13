@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Marketplace.Api.IntegrationTests.Infrastructure;
 
@@ -23,7 +24,13 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     public string StoragePath { get; } = Path.Combine(Path.GetTempPath(), "marketplace-tests", Guid.NewGuid().ToString("N"));
     public FakeChatClient Ai { get; } = new();
 
+    // The API's clock. Tests can move it, e.g. to let a challenge expire. It starts at the real time.
+    public FakeTimeProvider Time { get; } = new(DateTimeOffset.UtcNow);
+
     public async ValueTask InitializeAsync() => _connectionString = await SharedPostgres.CreateDatabaseAsync();
+
+    // "Testing" is not "Development": no dev users are seeded.
+    protected virtual string Environment => "Testing";
 
     // Subclasses change settings here, e.g. to test rate limiting with a low limit.
     protected virtual void AddSettings(IDictionary<string, string?> settings)
@@ -37,25 +44,35 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
             ["ConnectionStrings:Marketplace"] = _connectionString,
             ["Database:MigrateOnStartup"] = "true",
             ["Storage:RootPath"] = StoragePath,
+            // The proof-of-work challenge takes milliseconds instead of a second.
+            ["Challenge:MaxNumber"] = "1000",
             ["RateLimits:AuthPerMinute"] = "10000",
+            ["RateLimits:RegistrationsPerHour"] = "10000",
             ["RateLimits:UploadsPerMinute"] = "10000",
             ["RateLimits:AiPerMinute"] = "10000",
             ["RateLimits:MessagesPerMinute"] = "10000",
+            ["RateLimits:ChatActionsPerMinute"] = "10000",
+            ["RateLimits:SearchesPerMinute"] = "10000",
+            ["RateLimits:ContactRevealsPerHour"] = "10000",
+            ["RateLimits:AdsPerHour"] = "10000",
             ["Ai:Endpoint"] = "http://fake-ai.invalid/v1",
             ["Ai:Model"] = "fake",
         };
 
         AddSettings(settings);
 
-        // "Testing" is not "Development": no dev users are seeded.
-        builder.UseEnvironment("Testing");
+        builder.UseEnvironment(Environment);
 
         foreach (var (key, value) in settings)
         {
             builder.UseSetting(key, value);
         }
 
-        builder.ConfigureTestServices(services => services.AddSingleton<IChatClient>(Ai));
+        builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton<IChatClient>(Ai);
+            services.AddSingleton<TimeProvider>(Time);
+        });
     }
 
     public override async ValueTask DisposeAsync()
@@ -90,7 +107,7 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         string email = $"{userName}@example.com";
         HttpClient client = CreateClient();
 
-        var register = await client.PostAsJsonAsync("/api/auth/register", new { userName, email, password = Password });
+        var register = await client.RegisterAsync(userName, email, Password);
         register.StatusCode.ShouldBe(HttpStatusCode.Created, await register.Content.ReadAsStringAsync());
 
         string id;

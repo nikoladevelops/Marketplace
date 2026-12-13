@@ -17,6 +17,9 @@ public static class Problems
     public static IResult Conflict(string code, string detail) =>
         TypedResults.Problem(statusCode: 409, title: "Conflict", detail: detail, extensions: new Dictionary<string, object?> { ["code"] = code });
 
+    public static IResult TooManyRequests(string code, string detail) =>
+        TypedResults.Problem(statusCode: 429, title: "Too Many Requests", detail: detail, extensions: new Dictionary<string, object?> { ["code"] = code });
+
     public static IResult NotFound(string detail) =>
         TypedResults.Problem(statusCode: 404, title: "Not Found", detail: detail);
 }

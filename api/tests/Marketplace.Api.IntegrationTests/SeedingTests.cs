@@ -35,7 +35,7 @@ public class SeedingTests(OfflineSeedFactory api) : IClassFixture<OfflineSeedFac
     {
         byte[] png = PlaceholderImage.Create(80, 60, (10, 120, 200));
 
-        ImageValidator.Detect(png).ShouldBe(ImageValidator.Png);
+        ImageProcessor.Detect(png).ShouldBe(ImageProcessor.Png);
     }
 
     [Fact]

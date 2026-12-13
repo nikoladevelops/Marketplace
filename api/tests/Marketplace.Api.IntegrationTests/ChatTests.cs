@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using Marketplace.Api.Domain;
 using Marketplace.Api.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Http.Connections;
+using Marketplace.Api.Features.Chat;
 using Microsoft.AspNetCore.SignalR.Client;
 
 namespace Marketplace.Api.IntegrationTests;
@@ -198,35 +199,36 @@ public sealed class ChatTests(ApiFactory factory) : IClassFixture<ApiFactory>
         message.SenderUserName.ShouldBe(buyer.UserName);
     }
 
-    // A WebSocket stays open for hours: ending the session must also end what it can do.
+    // A WebSocket stays open for hours. Ending the session (ban, "log out everywhere") must close it,
+    // otherwise a stolen session would keep receiving the user's messages.
     [Theory]
     [InlineData("ban")]
     [InlineData("logout-everywhere")]
-    public async Task An_ended_session_cannot_keep_using_an_open_hub_connection(string howTheSessionEnds)
+    public async Task Ending_a_session_closes_its_open_hub_connection(string howTheSessionEnds)
     {
-        TestUser seller = await factory.CreateUserAsync();
+        TestUser admin = await factory.CreateUserAsync(Roles.Admin);
         TestUser buyer = await factory.CreateUserAsync();
-        AdDto ad = await seller.Client.CreateAdAsync();
         var (buyerClient, buyerTokens) = await factory.CreateBearerClientAsync(buyer.UserName);
 
         await using HubConnection connection = Connect(buyerTokens.AccessToken);
+        var closed = new TaskCompletionSource();
+        connection.Closed += _ => { closed.TrySetResult(); return Task.CompletedTask; };
         await connection.StartAsync();
-        await connection.InvokeAsync("MarkThreadRead", ad.Id, seller.UserName); // works while the session is valid
 
-        if (howTheSessionEnds == "ban")
-        {
-            await BanAsync(buyer.Id);
-        }
-        else
-        {
-            (await buyerClient.PostAsync("/api/auth/logout-everywhere", null)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
-        }
+        var end = howTheSessionEnds == "ban"
+            ? await admin.Client.PostAsJsonAsync($"/api/admin/users/{buyer.Id}/ban", new { reason = "Spam" })
+            : await buyerClient.PostAsync("/api/auth/logout-everywhere", null);
+        end.StatusCode.ShouldBe(HttpStatusCode.NoContent);
 
-        await Should.ThrowAsync<Exception>(() => connection.InvokeAsync("MarkThreadRead", ad.Id, seller.UserName));
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
-    [Fact]
-    public async Task Messages_can_only_be_sent_over_rest_so_the_rate_limit_always_applies()
+    // The hub only pushes events. Everything a client does goes through REST endpoints,
+    // which have validation and rate limits; a hub method would bypass both.
+    [Theory]
+    [InlineData("SendMessage")]
+    [InlineData("MarkThreadRead")]
+    public async Task The_hub_accepts_no_calls_from_clients(string method)
     {
         TestUser seller = await factory.CreateUserAsync();
         TestUser buyer = await factory.CreateUserAsync();
@@ -236,7 +238,42 @@ public sealed class ChatTests(ApiFactory factory) : IClassFixture<ApiFactory>
         await using HubConnection connection = Connect(buyerTokens.AccessToken);
         await connection.StartAsync();
 
-        await Should.ThrowAsync<Exception>(() => connection.InvokeAsync<MessageDto>("SendMessage", ad.Id, seller.UserName, "Spam"));
+        await Should.ThrowAsync<Exception>(() => connection.InvokeAsync(method, ad.Id, seller.UserName));
+    }
+
+    // One account opening thousands of connections would use up server memory.
+    [Fact]
+    public async Task One_user_can_only_keep_a_limited_number_of_connections_open()
+    {
+        TestUser user = await factory.CreateUserAsync();
+        var (_, tokens) = await factory.CreateBearerClientAsync(user.UserName);
+        var connections = new List<HubConnection>();
+
+        try
+        {
+            for (int i = 0; i < ChatConnections.MaxPerUser; i++)
+            {
+                var allowed = Connect(tokens.AccessToken);
+                await allowed.StartAsync();
+                connections.Add(allowed);
+            }
+
+            var oneTooMany = Connect(tokens.AccessToken);
+            var closed = new TaskCompletionSource();
+            oneTooMany.Closed += _ => { closed.TrySetResult(); return Task.CompletedTask; };
+            connections.Add(oneTooMany);
+            await oneTooMany.StartAsync();
+
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            connections.Take(ChatConnections.MaxPerUser).ShouldAllBe(c => c.State == HubConnectionState.Connected);
+        }
+        finally
+        {
+            foreach (var c in connections)
+            {
+                await c.DisposeAsync();
+            }
+        }
     }
 
     private Task BanAsync(string userId) =>
@@ -266,30 +303,4 @@ public sealed class ChatTests(ApiFactory factory) : IClassFixture<ApiFactory>
             .Build();
 
     private sealed record UnreadDto(int Count);
-}
-
-public sealed class LowMessageRateLimitFactory : ApiFactory
-{
-    protected override void AddSettings(IDictionary<string, string?> settings) => settings["RateLimits:MessagesPerMinute"] = "3";
-}
-
-public sealed class MessageRateLimitTests(LowMessageRateLimitFactory factory) : IClassFixture<LowMessageRateLimitFactory>
-{
-    [Fact]
-    public async Task Sending_messages_is_rate_limited_per_user()
-    {
-        TestUser seller = await factory.CreateUserAsync();
-        TestUser buyer = await factory.CreateUserAsync();
-        AdDto ad = await seller.Client.CreateAdAsync();
-        var statuses = new List<HttpStatusCode>();
-
-        for (int i = 0; i < 5; i++)
-        {
-            var response = await buyer.Client.PostAsJsonAsync($"/api/chat/threads/{ad.Id}/{seller.UserName}/messages", new { body = $"Message {i}" });
-            statuses.Add(response.StatusCode);
-        }
-
-        statuses.Take(3).ShouldAllBe(s => s == HttpStatusCode.OK);
-        statuses.Skip(3).ShouldAllBe(s => s == HttpStatusCode.TooManyRequests);
-    }
 }

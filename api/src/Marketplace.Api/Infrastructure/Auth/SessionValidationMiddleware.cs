@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using Marketplace.Api.Domain;
 using Marketplace.Api.Infrastructure.Database;
 using Microsoft.AspNetCore.Identity;
@@ -7,69 +6,52 @@ using Microsoft.Extensions.Options;
 
 namespace Marketplace.Api.Infrastructure.Auth;
 
-public enum SessionState { Valid, AccountDeleted, Banned, Expired }
-
 // Cookies and bearer tokens are valid until they expire, even if the account changes meanwhile.
-// So every authenticated request (and every chat hub call) checks the account with one small query:
+// So every authenticated request (including the request that opens a chat connection) checks the
+// account with one small query:
 //   - account deleted                      -> 401
 //   - account banned                       -> 403 with code "account_banned"
 //   - security stamp changed since sign-in -> 401 (password change, role change, ban/unban,
 //                                             "log out everywhere" all rotate the stamp)
 // A ban or role change therefore takes effect immediately instead of after token expiry.
-public static class Sessions
-{
-    public static async Task<SessionState> CheckAsync(ClaimsPrincipal user, AppDbContext db, IdentityOptions identity, CancellationToken ct)
-    {
-        string? userId = user.FindUserId();
-
-        var account = await db.Users
-            .AsNoTracking()
-            .Where(u => u.Id == userId)
-            .Select(u => new { u.Status, u.SecurityStamp })
-            .FirstOrDefaultAsync(ct);
-
-        if (account is null)
-        {
-            return SessionState.AccountDeleted;
-        }
-
-        if (account.Status == AccountStatus.Banned)
-        {
-            return SessionState.Banned;
-        }
-
-        string? stampInToken = user.FindFirstValue(identity.ClaimsIdentity.SecurityStampClaimType);
-
-        return stampInToken == account.SecurityStamp ? SessionState.Valid : SessionState.Expired;
-    }
-}
-
+// Already open chat connections are closed by UserSessions.
 public sealed class SessionValidationMiddleware(RequestDelegate next)
 {
     public const string BannedErrorCode = "account_banned";
 
     public async Task InvokeAsync(HttpContext context, AppDbContext db, IOptions<IdentityOptions> identityOptions)
     {
-        if (context.User.FindUserId() is null)
+        string? userId = context.User.FindUserId();
+
+        if (userId is null)
         {
             await next(context);
             return;
         }
 
-        switch (await Sessions.CheckAsync(context.User, db, identityOptions.Value, context.RequestAborted))
+        var account = await db.Users
+            .AsNoTracking()
+            .Where(u => u.Id == userId)
+            .Select(u => new { u.Status, u.SecurityStamp })
+            .FirstOrDefaultAsync(context.RequestAborted);
+
+        string? stampInToken = context.User.FindFirst(identityOptions.Value.ClaimsIdentity.SecurityStampClaimType)?.Value;
+
+        if (account is null)
         {
-            case SessionState.Valid:
-                await next(context);
-                break;
-            case SessionState.Banned:
-                await WriteProblemAsync(context, StatusCodes.Status403Forbidden, BannedErrorCode, "This account has been suspended.");
-                break;
-            case SessionState.AccountDeleted:
-                await WriteProblemAsync(context, StatusCodes.Status401Unauthorized, "session_invalid", "This account no longer exists.");
-                break;
-            default:
-                await WriteProblemAsync(context, StatusCodes.Status401Unauthorized, "session_invalid", "Your session has expired. Please sign in again.");
-                break;
+            await WriteProblemAsync(context, StatusCodes.Status401Unauthorized, "session_invalid", "This account no longer exists.");
+        }
+        else if (account.Status == AccountStatus.Banned)
+        {
+            await WriteProblemAsync(context, StatusCodes.Status403Forbidden, BannedErrorCode, "This account has been suspended.");
+        }
+        else if (stampInToken != account.SecurityStamp)
+        {
+            await WriteProblemAsync(context, StatusCodes.Status401Unauthorized, "session_invalid", "Your session has expired. Please sign in again.");
+        }
+        else
+        {
+            await next(context);
         }
     }
 

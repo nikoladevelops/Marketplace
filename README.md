@@ -75,6 +75,16 @@ Settings are read in this order, and later sources win:
 
 A nested setting such as `Ai:Model` is written `Ai__Model` in `.env` and in environment variables. That is how .NET maps nested settings to flat variable names.
 
+Settings for a real server:
+
+| Setting | What it does |
+| --- | --- |
+| `ReverseProxy__TrustedNetworks__0=172.18.0.0/16` | Behind Caddy or nginx: trust `X-Forwarded-For` only from this network. Without it the headers are ignored, so a client cannot fake its IP address to dodge rate limits. |
+| `DataProtection__CertificatePath`, `DataProtection__CertificatePassword` | A `.pfx` certificate that encrypts the cookie and token signing keys stored in the database. |
+| `RateLimits__*` | Limits per user or IP, see `RateLimitOptions` in `RateLimits.cs`. |
+| `Chat__NewConversationsPerDay` | New conversations one user may start per day (default 20). |
+| `Challenge__MaxNumber` | Difficulty of the registration and login check (default 100000, about a second in a browser). |
+
 ### AI listing drafts (optional)
 
 The "✨ Fill in with AI" button works with any OpenAI-compatible server. For LM Studio, start its local server, load a vision model and set this in `.env`:
@@ -91,6 +101,8 @@ Use the exact model id that LM Studio shows. Tested with Gemma 4 E4B:
 - the dropdown can only receive one of the existing categories, because the answer is forced into a JSON schema
 
 The API turns the model's hidden "thinking" off (`Ai__ReasoningEffort`, default `None`). Otherwise it spends its whole answer budget thinking and the answer gets cut off.
+
+A local model answers only a few requests at a time, so at most `Ai__MaxConcurrentRequests` (default 2) run at once. Others wait up to `Ai__QueueTimeoutSeconds` (default 20) and then get `503 ai_busy`.
 
 Without these settings the API answers `503 ai_not_configured` and everything else keeps working.
 
@@ -169,14 +181,15 @@ The tests (`api/tests/Marketplace.Api.IntegrationTests`) start the real API in m
 
 - **Sessions**: the web app uses an HttpOnly, SameSite=Lax cookie (`marketplace_session`) that JavaScript cannot read. Mobile clients can use bearer tokens (`/api/auth/login` without `useCookies`).
 - **Instant revocation**: every request checks the user's status and security stamp. Banning a user, changing roles, changing the password and "sign out everywhere" all end existing sessions immediately, including open SignalR connections.
-- **Brute force**: accounts lock for 5 minutes after 5 failed logins. Login, register, uploads, AI and messages are rate limited per user or IP address.
-- **Uploads**: the API checks the actual file bytes, not the file name or the declared type. Only JPEG, PNG and WebP up to 5 MB are accepted. Stored names are random, and files are served with `nosniff` and a sandboxing CSP.
+- **Bots and brute force**: registering needs a solved proof-of-work challenge (a second of hashing in the browser, like ALTCHA, without a third-party service). After 3 wrong passwords the login needs one as well. There is no hard lockout: user names are public, so a lockout would let anyone lock every seller out. Login, registration, uploads, AI, messages, search, new ads and contact reveals are rate limited per user, or per IP address (IPv6 per /64 network).
+- **Uploads**: the API reads the actual file bytes, not the file name or the declared type, and accepts only JPEG, PNG and WebP up to 5 MB. Every picture is decoded and saved again as a fresh JPEG of at most 1600 px. This removes the GPS position and other metadata, applies the camera rotation, and rejects damaged files and "decompression bombs" (tiny files that claim gigantic dimensions). Stored names are random, and files are served with `nosniff` and a sandboxing CSP. Request bodies are limited to 1 MB, except for the upload endpoints.
 - **Authorization** is enforced by the API (ad owner or admin, chat participant, admin-only routes). The web app's route guards only make the UI friendlier.
 - **Admins** cannot suspend, delete or change the roles of themselves or other admins, so one stolen admin account cannot lock the others out. Demoting an admin is a server command (`user:remove-role`).
-- **Chat abuse**: an ad's owner can only reply, never write first, so nobody can spam strangers. Messages are only sent over REST, so the rate limit always applies. Only a chat where the other person actually wrote can be reported.
-- **SQL injection**: every query goes through EF Core, which sends user input as parameters. There is no hand-written SQL. Search terms are escaped for `LIKE`, so `%` and `_` are plain characters.
+- **Chat abuse**: an ad's owner can only reply, never write first, so nobody can spam strangers. Messages are only sent over REST, so the rate limit always applies; the SignalR hub only pushes events and accepts no calls. One user can start at most 20 new conversations a day, and can keep at most 10 hub connections open. Only a chat where the other person actually wrote can be reported.
+- **SQL injection**: every query goes through EF Core, which sends user input as parameters. The one piece of SQL (a lock, in `AppDbContext.LockUserAsync`) uses an interpolated `FormattableString`, which EF Core also turns into a parameter. Search terms are escaped for `LIKE`, so `%` and `_` are plain characters.
 - **XSS**: React escapes all text, and the app never renders raw HTML.
-- **Prompt injection**: the AI model only gets the photos (no user text, no tools, no data). It is told to ignore instructions written in a photo.
-- **AI output** is treated as untrusted text: strict JSON, the category must be an existing one, links, emails and markup are removed, and the length is capped. The result only fills in the form, and the user reviews it before saving.
-- **Contact privacy**: phone and email are hidden unless the owner opts in. Visitors who are not signed in only see a masked version.
+- **Prompt injection**: the AI model only gets the photos (no user text, no tools, no data). It is told to ignore instructions written in a photo, and must say whether the photos show an item at all. Photos of only text, screenshots or blank pictures are refused (`422 ai_no_item`), so a note cannot make it invent a listing.
+- **AI output** is treated as untrusted text: strict JSON, and the category must be an existing one. Invisible characters and markup are removed, and the length is capped. Whole sentences are dropped if they contain links, emails, phone numbers or @handles, talk about the listing or the model, or repeat the model's instructions. The result only fills in the form, and the user reviews it before saving. These rules were tested against Gemma 4 E4B with attack photos.
+- **Ads and profiles**: links are not allowed (the classic "pay the deposit at <link>" scam). Invisible characters (zero-width spaces, right-to-left overrides) are removed from every text users write.
+- **Contact privacy**: phone and email are hidden unless the owner opts in. Even then, ad and profile pages show them masked; the real value takes a click on "Show contact details" by a signed-in user, and that request is rate limited, so bots cannot collect every seller's number.
 - **Login redirects** only go to paths on this site, which prevents open redirects.

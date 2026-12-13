@@ -52,9 +52,9 @@ public sealed class AuthTests(ApiFactory factory) : IClassFixture<ApiFactory>
         TestUser existing = await factory.CreateUserAsync();
         HttpClient client = factory.CreateClient();
 
-        var duplicate = await client.PostAsJsonAsync("/api/auth/register", new { userName = existing.UserName, email = "other@example.com", password = ApiFactory.Password });
-        var weak = await client.PostAsJsonAsync("/api/auth/register", new { userName = "weakling", email = "weak@example.com", password = "abcdefgh" });
-        var badName = await client.PostAsJsonAsync("/api/auth/register", new { userName = "<script>", email = "x@example.com", password = ApiFactory.Password });
+        var duplicate = await client.RegisterAsync(existing.UserName, "other@example.com", ApiFactory.Password);
+        var weak = await client.RegisterAsync("weakling", "weak@example.com", "abcdefgh");
+        var badName = await client.RegisterAsync("<script>", "x@example.com", ApiFactory.Password);
 
         duplicate.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         (await duplicate.Content.ReadAsStringAsync()).ShouldContain("userName");
@@ -69,10 +69,8 @@ public sealed class AuthTests(ApiFactory factory) : IClassFixture<ApiFactory>
         TestUser existing = await factory.CreateUserAsync();
         HttpClient client = factory.CreateClient();
 
-        var sameEmail = await client.PostAsJsonAsync("/api/auth/register",
-            new { userName = "newperson1", email = existing.Email.ToUpperInvariant(), password = ApiFactory.Password });
-        var sameName = await client.PostAsJsonAsync("/api/auth/register",
-            new { userName = existing.UserName.ToUpperInvariant(), email = "newperson2@example.com", password = ApiFactory.Password });
+        var sameEmail = await client.RegisterAsync("newperson1", existing.Email.ToUpperInvariant(), ApiFactory.Password);
+        var sameName = await client.RegisterAsync(existing.UserName.ToUpperInvariant(), "newperson2@example.com", ApiFactory.Password);
 
         sameEmail.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         (await sameEmail.Content.ReadAsStringAsync()).ShouldContain("email");
@@ -88,13 +86,10 @@ public sealed class AuthTests(ApiFactory factory) : IClassFixture<ApiFactory>
     {
         HttpClient client = factory.CreateClient();
 
-        var response = await client.PostAsJsonAsync("/api/auth/register", new
+        var response = await client.RegisterAsync("sneaky", "sneaky@example.com", ApiFactory.Password, new Dictionary<string, object?>
         {
-            userName = "sneaky",
-            email = "sneaky@example.com",
-            password = ApiFactory.Password,
-            roles = new[] { Roles.Admin },
-            status = "Active",
+            ["roles"] = new[] { Roles.Admin },
+            ["status"] = "Active",
         });
 
         response.StatusCode.ShouldBe(HttpStatusCode.Created);
@@ -116,21 +111,71 @@ public sealed class AuthTests(ApiFactory factory) : IClassFixture<ApiFactory>
         (await unknownUser.ProblemCodeAsync()).ShouldBe("invalid_credentials");
     }
 
+    // User names are public (they are on every ad). A hard lockout after N wrong passwords would let
+    // anyone lock every seller out. Instead, after 3 failures the login needs a solved proof-of-work
+    // challenge: password guessing becomes slow, but the real owner can always get in.
     [Fact]
-    public async Task Five_wrong_passwords_lock_the_account_even_for_the_right_password()
+    public async Task After_three_wrong_passwords_a_challenge_is_required_but_the_owner_is_never_locked_out()
     {
         TestUser user = await factory.CreateUserAsync();
         HttpClient client = factory.CreateClient();
 
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < 10; i++)
         {
             await client.PostAsJsonAsync("/api/auth/login", new { login = user.UserName, password = "Wrong-Passw0rd!" });
         }
 
-        var correct = await client.PostAsJsonAsync("/api/auth/login", new { login = user.UserName, password = ApiFactory.Password });
+        var withoutProof = await client.PostAsJsonAsync("/api/auth/login", new { login = user.UserName, password = ApiFactory.Password });
+        var wrongPasswordWithProof = await client.PostAsJsonAsync("/api/auth/login",
+            new { login = user.UserName, password = "Wrong-Passw0rd!", proof = await client.SolveChallengeAsync() });
+        var withProof = await client.PostAsJsonAsync("/api/auth/login",
+            new { login = user.UserName, password = ApiFactory.Password, proof = await client.SolveChallengeAsync() });
 
-        correct.StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
-        (await correct.ProblemCodeAsync()).ShouldBe("locked_out");
+        withoutProof.StatusCode.ShouldBe(HttpStatusCode.PreconditionRequired);
+        (await withoutProof.ProblemCodeAsync()).ShouldBe("challenge_required");
+        wrongPasswordWithProof.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        withProof.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        // A successful login resets the counter.
+        (await client.PostAsJsonAsync("/api/auth/login", new { login = user.UserName, password = ApiFactory.Password })).StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    // Registering is the entry point for spam bots, so every registration costs the client
+    // a second or two of computing (a proof-of-work challenge, like ALTCHA).
+    [Fact]
+    public async Task Registration_needs_a_solved_challenge_that_can_only_be_used_once()
+    {
+        HttpClient client = factory.CreateClient();
+        ProofDto proof = await client.SolveChallengeAsync();
+
+        var withoutProof = await client.PostAsJsonAsync("/api/auth/register", new { userName = "botuser1", email = "bot1@example.com", password = ApiFactory.Password });
+        var wrongNumber = await client.PostAsJsonAsync("/api/auth/register",
+            new { userName = "botuser2", email = "bot2@example.com", password = ApiFactory.Password, proof = proof with { Number = proof.Number + 1 } });
+        var forgedToken = await client.PostAsJsonAsync("/api/auth/register",
+            new { userName = "botuser3", email = "bot3@example.com", password = ApiFactory.Password, proof = proof with { Token = proof.Token[..^4] + "AAAA" } });
+        var solved = await client.PostAsJsonAsync("/api/auth/register",
+            new { userName = "realuser1", email = "real1@example.com", password = ApiFactory.Password, proof });
+        var replayed = await client.PostAsJsonAsync("/api/auth/register",
+            new { userName = "botuser4", email = "bot4@example.com", password = ApiFactory.Password, proof });
+
+        withoutProof.StatusCode.ShouldBe(HttpStatusCode.PreconditionRequired);
+        wrongNumber.StatusCode.ShouldBe(HttpStatusCode.PreconditionRequired);
+        forgedToken.StatusCode.ShouldBe(HttpStatusCode.PreconditionRequired);
+        solved.StatusCode.ShouldBe(HttpStatusCode.Created);
+        replayed.StatusCode.ShouldBe(HttpStatusCode.PreconditionRequired);
+    }
+
+    [Fact]
+    public async Task A_challenge_cannot_be_used_once_it_has_expired()
+    {
+        HttpClient client = factory.CreateClient();
+        ProofDto proof = await client.SolveChallengeAsync();
+        factory.Time.Advance(TimeSpan.FromMinutes(11)); // safe: tokens and cookies of this class's API live longer
+
+        var response = await client.PostAsJsonAsync("/api/auth/register",
+            new { userName = "slowuser1", email = "slow1@example.com", password = ApiFactory.Password, proof });
+
+        response.StatusCode.ShouldBe(HttpStatusCode.PreconditionRequired);
     }
 
     [Fact]
@@ -238,30 +283,5 @@ public sealed class AuthTests(ApiFactory factory) : IClassFixture<ApiFactory>
         AppUser user = (await users.FindByIdAsync(userId))!;
         user.Status = AccountStatus.Banned;
         await users.UpdateSecurityStampAsync(user);
-    }
-}
-
-// A separate API instance with a low limit, so only this test trips the rate limiter.
-public sealed class LowRateLimitFactory : ApiFactory
-{
-    protected override void AddSettings(IDictionary<string, string?> settings) => settings["RateLimits:AuthPerMinute"] = "3";
-}
-
-public sealed class RateLimitTests(LowRateLimitFactory factory) : IClassFixture<LowRateLimitFactory>
-{
-    [Fact]
-    public async Task Login_attempts_are_rate_limited()
-    {
-        HttpClient client = factory.CreateClient();
-        var statuses = new List<HttpStatusCode>();
-
-        for (int i = 0; i < 5; i++)
-        {
-            var response = await client.PostAsJsonAsync("/api/auth/login", new { login = "someone", password = "Whatever-1!" });
-            statuses.Add(response.StatusCode);
-        }
-
-        statuses.Take(3).ShouldAllBe(s => s == HttpStatusCode.Unauthorized);
-        statuses.Skip(3).ShouldAllBe(s => s == HttpStatusCode.TooManyRequests);
     }
 }

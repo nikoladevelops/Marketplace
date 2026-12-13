@@ -24,13 +24,13 @@ public static class ChatEndpoints
             .WithName("GetUnreadCount");
 
         var thread = chat.MapGroup("/threads/{adId:int}/{partnerUserName}");
-        thread.MapGet("/", GetThreadAsync).WithName("GetThread").Produces<ThreadResponse>().ProducesProblem(403).ProducesProblem(404);
+        thread.MapGet("/", GetThreadAsync).WithName("GetThread").Produces<ThreadResponse>().ProducesProblem(403).ProducesProblem(404).RequireRateLimiting(RateLimits.ChatActions);
         thread.MapPost("/messages", SendAsync).WithName("SendMessage").Produces<ChatMessageResponse>().ProducesValidationProblem().ProducesProblem(403).RequireRateLimiting(RateLimits.Messages);
-        thread.MapPost("/read", MarkReadAsync).WithName("MarkThreadRead").Produces(204);
+        thread.MapPost("/read", MarkReadAsync).WithName("MarkThreadRead").Produces(204).RequireRateLimiting(RateLimits.ChatActions);
         thread.MapPost("/share-phone", SharePhoneAsync).WithName("SharePhone").Produces<ChatMessageResponse>().ProducesValidationProblem().ProducesProblem(403).RequireRateLimiting(RateLimits.Messages);
-        thread.MapPost("/report", ReportAsync).WithName("ReportThread").Produces(201).ProducesValidationProblem().ProducesProblem(403).ProducesProblem(409);
+        thread.MapPost("/report", ReportAsync).WithName("ReportThread").Produces(201).ProducesValidationProblem().ProducesProblem(403).ProducesProblem(409).RequireRateLimiting(RateLimits.ChatActions);
 
-        var blocks = app.MapGroup("/api/users/{userName}/block").WithTags("Chat").RequireAuthorization();
+        var blocks = app.MapGroup("/api/users/{userName}/block").WithTags("Chat").RequireAuthorization().RequireRateLimiting(RateLimits.ChatActions);
         blocks.MapPut("/", BlockAsync).WithName("BlockUser").Produces(204).ProducesProblem(403).ProducesProblem(404);
         blocks.MapDelete("/", UnblockAsync).WithName("UnblockUser").Produces(204).ProducesProblem(404);
     }
@@ -134,6 +134,13 @@ public static class ChatEndpoints
             return Problems.Validation("reason", "Pick a valid reason.");
         }
 
+        string description = TextRules.Clean(request.Description);
+
+        if (description.Length < ChatReport.DescriptionMin)
+        {
+            return Problems.Validation("description", $"Describe what happened in at least {ChatReport.DescriptionMin} characters.");
+        }
+
         // Only a chat the other person actually wrote in can be reported, so admins never get empty reports.
         if (!await chat.PartnerHasWrittenAsync(thread, ct))
         {
@@ -146,14 +153,14 @@ public static class ChatEndpoints
             ReportedUserId = thread.Partner.Id,
             AdId = adId,
             Reason = request.Reason,
-            Description = request.Description.Trim(),
+            Description = description,
         });
 
         try
         {
             await db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (AppDbContext.IsUniqueViolation(ex))
         {
             // The unique index (reporter, ad, reported user) rejected a second report.
             return Problems.Conflict("already_reported", "You already reported this chat.");
@@ -190,7 +197,7 @@ public static class ChatEndpoints
             {
                 await db.SaveChangesAsync(ct);
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException ex) when (AppDbContext.IsUniqueViolation(ex))
             {
                 // A parallel request created the same block; blocking is idempotent.
             }

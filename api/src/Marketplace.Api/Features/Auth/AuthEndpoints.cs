@@ -17,13 +17,15 @@ namespace Marketplace.Api.Features.Auth;
 public sealed record RegisterRequest(
     [property: Required, StringLength(15, MinimumLength = 3), RegularExpression("^[a-zA-Z0-9_.-]+$", ErrorMessage = "Use letters, digits, '_', '-' or '.'.")] string UserName,
     [property: Required, EmailAddress, StringLength(100)] string Email,
-    [property: Required, StringLength(100, MinimumLength = 8)] string Password);
+    [property: Required, StringLength(100, MinimumLength = 8)] string Password,
+    ProofOfWork? Proof);
 
 // "Login" accepts the user name or the email address.
 public sealed record LoginRequest(
     [property: Required, StringLength(100)] string Login,
     [property: Required, StringLength(100)] string Password,
-    bool RememberMe = false);
+    bool RememberMe = false,
+    ProofOfWork? Proof = null);
 
 public sealed record RefreshRequest([property: Required] string RefreshToken);
 
@@ -43,21 +45,33 @@ public sealed record CurrentUserResponse(
 // these endpoints add user names, roles, ban handling and lockout.
 public static class AuthEndpoints
 {
+    // After this many wrong passwords in a row, a login needs a solved challenge (see Challenges).
+    public const int FailedLoginsBeforeChallenge = 3;
+
     public static void MapAuthEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/auth").WithTags("Auth");
 
-        group.MapPost("/register", RegisterAsync).WithName("Register").RequireRateLimiting(RateLimits.Auth);
-        group.MapPost("/login", LoginAsync).WithName("Login").Produces<AccessTokenResponse>().ProducesProblem(401).ProducesProblem(403).ProducesProblem(429).RequireRateLimiting(RateLimits.Auth);
+        group.MapGet("/challenge", (Challenges challenges) => TypedResults.Ok(challenges.Create())).WithName("GetChallenge");
+        group.MapPost("/register", RegisterAsync).WithName("Register")
+            .Produces<CurrentUserResponse>(201).ProducesValidationProblem().ProducesProblem(428).RequireRateLimiting(RateLimits.Registrations);
+        group.MapPost("/login", LoginAsync).WithName("Login")
+            .Produces<AccessTokenResponse>().ProducesProblem(401).ProducesProblem(403).ProducesProblem(428).ProducesProblem(429).RequireRateLimiting(RateLimits.Auth);
         group.MapPost("/refresh", RefreshAsync).WithName("RefreshToken").Produces<AccessTokenResponse>().Produces(401).RequireRateLimiting(RateLimits.Auth);
         group.MapPost("/logout", LogoutAsync).WithName("Logout");
         group.MapPost("/logout-everywhere", LogoutEverywhereAsync).WithName("LogoutEverywhere").RequireAuthorization();
         group.MapGet("/me", GetMeAsync).WithName("GetCurrentUser").RequireAuthorization();
     }
 
-    private static async Task<Results<Created<CurrentUserResponse>, ValidationProblem>> RegisterAsync(
-        RegisterRequest request, UserManager<AppUser> users, AppDbContext db, IFileStorage storage)
+    private static async Task<IResult> RegisterAsync(
+        RegisterRequest request, Challenges challenges, UserManager<AppUser> users, AppDbContext db, IFileStorage storage)
     {
+        // Every registration costs the client about a second of work: cheap for a person, expensive for a bot.
+        if (!challenges.TryUse(request.Proof))
+        {
+            return ChallengeRequired();
+        }
+
         var user = new AppUser { UserName = request.UserName.Trim(), Email = request.Email.Trim() };
 
         IdentityResult result = await users.CreateAsync(user, request.Password);
@@ -75,7 +89,7 @@ public static class AuthEndpoints
     }
 
     private static async Task<IResult> LoginAsync(
-        LoginRequest request, bool? useCookies, SignInManager<AppUser> signIn, UserManager<AppUser> users)
+        LoginRequest request, bool? useCookies, Challenges challenges, SignInManager<AppUser> signIn, UserManager<AppUser> users, AppDbContext db)
     {
         string login = request.Login.Trim();
         AppUser? user = login.Contains('@') ? await users.FindByEmailAsync(login) : await users.FindByNameAsync(login);
@@ -86,21 +100,23 @@ public static class AuthEndpoints
             return InvalidLogin();
         }
 
+        // Brute-force protection without a lockout: user names are public, so a lockout would let anyone
+        // lock every seller out. After a few wrong passwords, guessing needs a solved challenge per attempt.
+        // The check runs before the password check, so it reveals nothing about the password.
+        if (user.AccessFailedCount >= FailedLoginsBeforeChallenge && !challenges.TryUse(request.Proof))
+        {
+            return ChallengeRequired();
+        }
+
         signIn.AuthenticationScheme = useCookies == true ? IdentityConstants.ApplicationScheme : IdentityConstants.BearerScheme;
 
-        // lockoutOnFailure: after 5 wrong passwords the account is locked for 5 minutes (brute-force protection).
-        SignInResult result = await signIn.PasswordSignInAsync(user, request.Password, isPersistent: request.RememberMe, lockoutOnFailure: true);
+        // A successful sign-in resets AccessFailedCount (Identity does that).
+        SignInResult result = await signIn.PasswordSignInAsync(user, request.Password, isPersistent: request.RememberMe, lockoutOnFailure: false);
 
         if (result.Succeeded)
         {
             // The sign-in already wrote the cookie or the token JSON to the response.
             return TypedResults.Empty;
-        }
-
-        if (result.IsLockedOut)
-        {
-            return TypedResults.Problem(statusCode: 429, title: "Too Many Requests", detail: "Too many failed attempts. Try again in a few minutes.",
-                extensions: new Dictionary<string, object?> { ["code"] = "locked_out" });
         }
 
         if (result.IsNotAllowed)
@@ -109,8 +125,16 @@ public static class AuthEndpoints
             return Problems.Forbidden(SessionValidationMiddleware.BannedErrorCode, "This account has been suspended.");
         }
 
+        // One UPDATE, so parallel wrong guesses cannot overwrite each other's count.
+        await db.Users.Where(u => u.Id == user.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.AccessFailedCount, u => u.AccessFailedCount + 1));
+
         return InvalidLogin();
     }
+
+    private static IResult ChallengeRequired() =>
+        TypedResults.Problem(statusCode: 428, title: "Precondition Required", detail: "Please complete the security check and try again.",
+            extensions: new Dictionary<string, object?> { ["code"] = "challenge_required" });
 
     private static IResult InvalidLogin() =>
         TypedResults.Problem(statusCode: 401, title: "Unauthorized", detail: "Wrong user name or password.",
@@ -144,14 +168,14 @@ public static class AuthEndpoints
         return TypedResults.NoContent();
     }
 
-    // Rotating the security stamp invalidates every cookie and token issued so far.
-    private static async Task<NoContent> LogoutEverywhereAsync(HttpContext http, UserManager<AppUser> users)
+    // Invalidates every cookie and token issued so far and closes open chat connections.
+    private static async Task<NoContent> LogoutEverywhereAsync(HttpContext http, UserManager<AppUser> users, UserSessions sessions)
     {
         AppUser? user = await users.FindByIdAsync(http.User.GetUserId());
 
         if (user is not null)
         {
-            await users.UpdateSecurityStampAsync(user);
+            await sessions.EndAllAsync(user);
         }
 
         await http.SignOutAsync(IdentityConstants.ApplicationScheme);

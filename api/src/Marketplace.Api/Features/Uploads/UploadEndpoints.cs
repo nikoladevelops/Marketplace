@@ -23,6 +23,7 @@ public static class UploadEndpoints
             .WithTags("Uploads")
             .RequireAuthorization()
             .RequireRateLimiting(RateLimits.Uploads)
+            .WithRequestSizeLimit(RequestLimits.OneImageBytes)
             // Cookie sessions use SameSite=Lax, so other sites cannot POST here with the user's cookie.
             .DisableAntiforgery();
     }
@@ -41,21 +42,21 @@ public static class UploadEndpoints
                 extensions: new Dictionary<string, object?> { ["code"] = "too_many_pending_uploads" });
         }
 
-        var (image, error) = await ImageValidator.ReadAsync(file, ct);
+        var (jpeg, error) = await ImageProcessor.ReadAsync(file, ImageProcessor.AdPhotoSide, ct);
 
-        if (image is null)
+        if (jpeg is null)
         {
             return TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["file"] = [error!] });
         }
 
-        string key = await storage.SaveAsync(new MemoryStream(image.Bytes), "ads", image.Kind.Extension, ct);
+        string key = await storage.SaveAsync(new MemoryStream(jpeg), "ads", ImageProcessor.Extension, ct);
 
         var entity = new AdImage
         {
             OwnerId = userId,
             StorageKey = key,
-            ContentType = image.Kind.ContentType,
-            SizeBytes = image.Bytes.Length,
+            ContentType = ImageProcessor.ContentType,
+            SizeBytes = jpeg.Length,
         };
 
         db.AdImages.Add(entity);

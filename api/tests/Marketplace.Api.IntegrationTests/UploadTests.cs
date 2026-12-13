@@ -49,7 +49,7 @@ public sealed class UploadTests(ApiFactory factory) : IClassFixture<ApiFactory>
         upload.Url.ShouldStartWith("/files/ads/");
         upload.Url.ShouldNotContain("evil");
         file.StatusCode.ShouldBe(HttpStatusCode.OK);
-        file.Content.Headers.ContentType!.MediaType.ShouldBe("image/png");
+        file.Content.Headers.ContentType!.MediaType.ShouldBe("image/jpeg"); // every upload is re-encoded as JPEG
         file.Headers.GetValues("X-Content-Type-Options").ShouldContain("nosniff");
         file.Headers.GetValues("Content-Security-Policy").Single().ShouldContain("default-src 'none'");
     }

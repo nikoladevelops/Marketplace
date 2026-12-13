@@ -60,4 +60,13 @@ public sealed record AdWriteRequest(
     [property: Range(-90.0, 90.0)] double? Latitude,
     [property: Range(-180.0, 180.0)] double? Longitude,
     [property: Range(1, int.MaxValue, ErrorMessage = "Select a category.")] int CategoryId,
-    [property: Required, MinLength(1, ErrorMessage = "Add at least one image."), MaxLength(Ad.MaxImages, ErrorMessage = "At most 4 images.")] Guid[] ImageIds);
+    [property: Required, MinLength(1, ErrorMessage = "Add at least one image."), MaxLength(Ad.MaxImages, ErrorMessage = "At most 4 images.")] Guid[] ImageIds)
+{
+    // The same request with invisible characters removed (see TextRules.Clean).
+    public AdWriteRequest Cleaned() => this with
+    {
+        Title = TextRules.Clean(Title),
+        Description = TextRules.Clean(Description),
+        Location = TextRules.Clean(Location),
+    };
+}

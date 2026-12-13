@@ -12,7 +12,11 @@ public sealed record PagedResult<T>(IReadOnlyList<T> Items, int Page, int PageSi
 
 public static class Paging
 {
+    // Deeper pages are never useful, and (page - 1) * pageSize must not overflow an int:
+    // page 2,147,483,647 used to become a negative OFFSET and a 500 error.
+    public const int MaxPage = 10_000;
+
     // Pages are 1-based. Out-of-range input is clamped instead of rejected.
     public static (int Page, int PageSize) Normalize(int? page, int? pageSize, int defaultSize, int maxSize) =>
-        (Math.Max(1, page ?? 1), Math.Clamp(pageSize ?? defaultSize, 1, maxSize));
+        (Math.Clamp(page ?? 1, 1, MaxPage), Math.Clamp(pageSize ?? defaultSize, 1, maxSize));
 }

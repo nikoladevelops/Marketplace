@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -28,17 +30,8 @@ public static class TestData
         return (await response.Content.ReadFromJsonAsync<UploadResult>())!.Id;
     }
 
-    public static object NewAd(Guid imageId, string title = "Samsung Galaxy S21", int categoryId = 4, decimal price = 300, string location = "Sofia") => new
-    {
-        title,
-        description = "Phone in very good condition, with charger and box.",
-        price,
-        location,
-        latitude = 42.69,
-        longitude = 23.32,
-        categoryId,
-        imageIds = new[] { imageId },
-    };
+    public static AdRequest NewAd(Guid imageId, string title = "Samsung Galaxy S21", int categoryId = 4, decimal price = 300, string location = "Sofia") =>
+        new(title, "Phone in very good condition, with charger and box.", price, location, 42.69, 23.32, categoryId, [imageId]);
 
     public static async Task<AdDto> CreateAdAsync(this HttpClient client, string title = "Samsung Galaxy S21", int categoryId = 4, decimal price = 300, string location = "Sofia")
     {
@@ -46,6 +39,43 @@ public static class TestData
         var response = await client.PostAsJsonAsync("/api/ads", NewAd(image, title, categoryId, price, location));
         response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
         return (await response.Content.ReadFromJsonAsync<AdDto>(Json))!;
+    }
+
+    // Solves the proof-of-work challenge like the web app does: find the number n for which
+    // SHA-256(salt + n) equals the given hash. Tests use a small MaxNumber, so this takes milliseconds.
+    public static async Task<ProofDto> SolveChallengeAsync(this HttpClient client)
+    {
+        var challenge = (await client.GetFromJsonAsync<ChallengeDto>("/api/auth/challenge"))!;
+
+        for (int n = 0; n <= challenge.MaxNumber; n++)
+        {
+            if (Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(challenge.Salt + n))) == challenge.Hash)
+            {
+                return new ProofDto(challenge.Token, n);
+            }
+        }
+
+        throw new InvalidOperationException("The challenge has no solution.");
+    }
+
+    // Registers through the API with a solved challenge. extraFields are sent as well (to try to sneak in roles, ...).
+    public static async Task<HttpResponseMessage> RegisterAsync(
+        this HttpClient client, string userName, string email, string password, IDictionary<string, object?>? extraFields = null)
+    {
+        var body = new Dictionary<string, object?>
+        {
+            ["userName"] = userName,
+            ["email"] = email,
+            ["password"] = password,
+            ["proof"] = await client.SolveChallengeAsync(),
+        };
+
+        foreach (var (key, value) in extraFields ?? new Dictionary<string, object?>())
+        {
+            body[key] = value;
+        }
+
+        return await client.PostAsJsonAsync("/api/auth/register", body);
     }
 
     public static async Task<T> ReadAsync<T>(this HttpResponseMessage response) =>
@@ -58,7 +88,14 @@ public static class TestData
     }
 }
 
+// The body of POST/PUT /api/ads. A record, so tests can change one field: NewAd(id) with { Title = "x" }.
+public sealed record AdRequest(string Title, string Description, decimal Price, string Location, double? Latitude, double? Longitude, int CategoryId, Guid[] ImageIds);
+
 public sealed record UploadResult(Guid Id, string Url);
+
+public sealed record ChallengeDto(string Salt, string Hash, int MaxNumber, string Token);
+
+public sealed record ProofDto(string Token, int Number);
 
 public sealed record ContactDto(string Value, bool IsCensored);
 

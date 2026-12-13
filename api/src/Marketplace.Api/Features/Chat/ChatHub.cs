@@ -1,23 +1,30 @@
-using Marketplace.Api.Infrastructure.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 
 namespace Marketplace.Api.Features.Chat;
 
-// Real-time channel at /hubs/chat. The server pushes MessageReceived / MessagesRead / AccountSuspended.
-// Messages are sent through the REST endpoint only, so every message goes through the same
-// validation and rate limit. SignalR's Clients.User(id) reaches every open connection (tab, phone) of that user.
+// Real-time channel at /hubs/chat. It only pushes events to clients (MessageReceived, MessagesRead,
+// AccountSuspended); it has no methods clients can call. Everything a client does goes through the
+// REST endpoints, so validation and rate limits always apply.
+//
+// The connection request itself passes SessionValidationMiddleware, so only valid sessions connect.
+// SignalR's Clients.User(id) reaches every open connection (tab, phone) of that user.
 [Authorize]
-public sealed class ChatHub(ChatService chat) : Hub<IChatHubClient>
+public sealed class ChatHub(ChatConnections connections) : Hub<IChatHubClient>
 {
-    // Called by an open chat window when a new message arrives, so it is marked as read right away.
-    public async Task MarkThreadRead(int adId, string partnerUserName)
+    public override Task OnConnectedAsync()
     {
-        var (thread, _) = await chat.ResolveAsync(Context.User!.GetUserId(), adId, partnerUserName, Context.ConnectionAborted);
-
-        if (thread is not null)
+        if (!connections.TryAdd(Context.UserIdentifier!, Context))
         {
-            await chat.MarkReadAsync(thread, Context.ConnectionAborted);
+            Context.Abort();
         }
+
+        return Task.CompletedTask;
+    }
+
+    public override Task OnDisconnectedAsync(Exception? exception)
+    {
+        connections.Remove(Context.UserIdentifier!, Context.ConnectionId);
+        return Task.CompletedTask;
     }
 }

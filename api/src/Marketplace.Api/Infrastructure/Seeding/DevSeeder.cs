@@ -188,11 +188,11 @@ public sealed class DevSeeder(
 
             for (int p = 0; p < photos; p++)
             {
-                byte[] photo = await DownloadPhotoAsync(http, item.Keyword, random.Next(1, 100_000), ct)
-                    ?? PlaceholderImage.Create(800, 600, Shade(category.Color, p));
-                ImageValidator.ImageKind kind = ImageValidator.Detect(photo)!;
-                string key = await storage.SaveAsync(new MemoryStream(photo), "ads", kind.Extension, ct);
-                ad.Images.Add(new AdImage { OwnerId = owner.Id, StorageKey = key, ContentType = kind.ContentType, SizeBytes = photo.Length, SortOrder = p });
+                // Seeded photos go through the same processing as uploads (resized, metadata removed).
+                byte[] jpeg = await DownloadPhotoAsync(http, item.Keyword, random.Next(1, 100_000), ct)
+                    ?? (await ImageProcessor.ProcessAsync(PlaceholderImage.Create(800, 600, Shade(category.Color, p)), ImageProcessor.AdPhotoSide, ct)).Jpeg!;
+                string key = await storage.SaveAsync(new MemoryStream(jpeg), "ads", ImageProcessor.Extension, ct);
+                ad.Images.Add(new AdImage { OwnerId = owner.Id, StorageKey = key, ContentType = ImageProcessor.ContentType, SizeBytes = jpeg.Length, SortOrder = p });
             }
 
             db.Ads.Add(ad);
@@ -216,6 +216,7 @@ public sealed class DevSeeder(
     // 1) Wikimedia Commons: real, freely licensed photos found by keyword (no API key needed).
     // 2) LoremFlickr: keyword photos (sometimes unavailable).
     // After a complete failure we stop trying, so seeding offline stays fast.
+    // Returns the photo already processed (see ImageProcessor), or null.
     private async Task<byte[]?> DownloadPhotoAsync(HttpClient http, string keyword, int seed, CancellationToken ct)
     {
         if (_offline)
@@ -251,9 +252,9 @@ public sealed class DevSeeder(
             {
                 byte[] bytes = await GetPolitelyAsync(http, url, ct);
 
-                if (bytes.Length is > 0 and <= (int)ImageValidator.MaxBytes && ImageValidator.Detect(bytes) is not null)
+                if (bytes.Length <= ImageProcessor.MaxUploadBytes && (await ImageProcessor.ProcessAsync(bytes, ImageProcessor.AdPhotoSide, ct)).Jpeg is { } jpeg)
                 {
-                    return bytes;
+                    return jpeg;
                 }
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)

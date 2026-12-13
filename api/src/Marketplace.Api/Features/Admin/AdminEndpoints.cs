@@ -137,7 +137,7 @@ public static class AdminEndpoints
             .ToListAsync(ct));
 
     private static async Task<IResult> BanAsync(
-        string userId, BanRequest request, HttpContext http, UserManager<AppUser> users, AppDbContext db, IHubContext<ChatHub, IChatHubClient> hub)
+        string userId, BanRequest request, HttpContext http, UserManager<AppUser> users, UserSessions sessions, AppDbContext db, IHubContext<ChatHub, IChatHubClient> hub)
     {
         string adminId = http.User.GetUserId();
 
@@ -153,28 +153,29 @@ public static class AdminEndpoints
             return Problems.Conflict("already_banned", $"{target.UserName} is already banned.");
         }
 
-        await BanUserAsync(target, request.Reason, adminId, users, db);
-        await hub.Clients.User(target.Id).AccountSuspended();
+        await BanUserAsync(target, request.Reason, adminId, sessions, hub, db);
 
         return TypedResults.NoContent();
     }
 
     // Shared by "ban" and "resolve report with ban".
-    private static async Task BanUserAsync(AppUser target, string? reason, string adminId, UserManager<AppUser> users, AppDbContext db)
+    private static async Task BanUserAsync(
+        AppUser target, string? reason, string adminId, UserSessions sessions, IHubContext<ChatHub, IChatHubClient> hub, AppDbContext db)
     {
         target.Status = AccountStatus.Banned;
-        target.BanReason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
+        target.BanReason = string.IsNullOrWhiteSpace(reason) ? null : TextRules.Clean(reason);
         target.BannedAtUtc = DateTime.UtcNow;
         target.BannedByUserId = adminId;
 
-        // New stamp = every existing cookie, access token and refresh token stops working.
-        await users.UpdateSecurityStampAsync(target);
-
         db.UserBanHistory.Add(new UserBanHistory { UserId = target.Id, AdminUserId = adminId, Action = BanAction.Ban, Reason = target.BanReason });
         await db.SaveChangesAsync();
+
+        // Tell open browser tabs first (they show the "suspended" page), then end every session.
+        await hub.Clients.User(target.Id).AccountSuspended();
+        await sessions.EndAllAsync(target);
     }
 
-    private static async Task<IResult> UnbanAsync(string userId, HttpContext http, UserManager<AppUser> users, AppDbContext db)
+    private static async Task<IResult> UnbanAsync(string userId, HttpContext http, UserManager<AppUser> users, UserSessions sessions, AppDbContext db)
     {
         string adminId = http.User.GetUserId();
 
@@ -194,21 +195,21 @@ public static class AdminEndpoints
         target.BanReason = null;
         target.BannedAtUtc = null;
         target.BannedByUserId = null;
-        await users.UpdateSecurityStampAsync(target);
 
         db.UserBanHistory.Add(new UserBanHistory { UserId = target.Id, AdminUserId = adminId, Action = BanAction.Unban });
         await db.SaveChangesAsync();
+        await sessions.EndAllAsync(target);
 
         return TypedResults.NoContent();
     }
 
-    private static async Task<IResult> AddRoleAsync(string userId, string role, HttpContext http, UserManager<AppUser> users) =>
-        await ChangeRoleAsync(userId, role, add: true, http, users);
+    private static Task<IResult> AddRoleAsync(string userId, string role, HttpContext http, UserManager<AppUser> users, UserSessions sessions) =>
+        ChangeRoleAsync(userId, role, add: true, http, users, sessions);
 
-    private static async Task<IResult> RemoveRoleAsync(string userId, string role, HttpContext http, UserManager<AppUser> users) =>
-        await ChangeRoleAsync(userId, role, add: false, http, users);
+    private static Task<IResult> RemoveRoleAsync(string userId, string role, HttpContext http, UserManager<AppUser> users, UserSessions sessions) =>
+        ChangeRoleAsync(userId, role, add: false, http, users, sessions);
 
-    private static async Task<IResult> ChangeRoleAsync(string userId, string role, bool add, HttpContext http, UserManager<AppUser> users)
+    private static async Task<IResult> ChangeRoleAsync(string userId, string role, bool add, HttpContext http, UserManager<AppUser> users, UserSessions sessions)
     {
         string? roleName = Roles.All.FirstOrDefault(r => r.Equals(role, StringComparison.OrdinalIgnoreCase));
 
@@ -237,13 +238,14 @@ public static class AdminEndpoints
             return Problems.Validation("role", string.Join(" ", result.Errors.Select(e => e.Description)));
         }
 
-        // Role claims are baked into cookies/tokens: a new stamp forces a fresh sign-in with the new roles.
-        await users.UpdateSecurityStampAsync(target);
+        // Role claims are baked into cookies/tokens: ending the sessions forces a fresh sign-in with the new roles.
+        await sessions.EndAllAsync(target);
 
         return TypedResults.NoContent();
     }
 
-    private static async Task<IResult> DeleteUserAsync(string userId, HttpContext http, UserManager<AppUser> users, AppDbContext db, IFileStorage storage, CancellationToken ct)
+    private static async Task<IResult> DeleteUserAsync(
+        string userId, HttpContext http, UserManager<AppUser> users, UserSessions sessions, AppDbContext db, IFileStorage storage, CancellationToken ct)
     {
         if (await GuardTargetAsync(userId, http.User.GetUserId(), users) is { } refused)
         {
@@ -266,6 +268,8 @@ public static class AdminEndpoints
         {
             return Problems.Conflict("delete_failed", string.Join(" ", result.Errors.Select(e => e.Description)));
         }
+
+        sessions.CloseConnections(userId);
 
         foreach (string key in fileKeys)
         {
@@ -339,7 +343,7 @@ public static class AdminEndpoints
     }
 
     private static async Task<IResult> ResolveReportAsync(
-        int id, ResolveReportRequest request, HttpContext http, AppDbContext db, UserManager<AppUser> users, IHubContext<ChatHub, IChatHubClient> hub)
+        int id, ResolveReportRequest request, HttpContext http, AppDbContext db, UserManager<AppUser> users, UserSessions sessions, IHubContext<ChatHub, IChatHubClient> hub)
     {
         string adminId = http.User.GetUserId();
         ChatReport? report = await db.ChatReports.FirstOrDefaultAsync(r => r.Id == id);
@@ -365,8 +369,7 @@ public static class AdminEndpoints
 
             if (target.Status != AccountStatus.Banned)
             {
-                await BanUserAsync(target, $"Report #{report.Id}: {report.Reason}", adminId, users, db);
-                await hub.Clients.User(target.Id).AccountSuspended();
+                await BanUserAsync(target, $"Report #{report.Id}: {report.Reason}", adminId, sessions, hub, db);
             }
         }
 

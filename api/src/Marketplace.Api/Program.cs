@@ -1,4 +1,6 @@
 using System.ClientModel;
+using System.Globalization;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json.Serialization;
 using Marketplace.Api.Domain;
 using Marketplace.Api.Features.Admin;
@@ -23,6 +25,7 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.FileProviders;
+using Npgsql;
 using OpenAI;
 using Scalar.AspNetCore;
 
@@ -39,12 +42,25 @@ string connectionString = builder.Configuration.GetConnectionString("Marketplace
     ?? throw new InvalidOperationException("Connection string 'Marketplace' is missing.");
 
 // ---------- Database ----------
-builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connectionString));
+// The fuzzy search operator "<%" compares against this setting (see AdQueries.MatchingText).
+// Setting it per connection means the database itself needs no configuration.
+var connection = new NpgsqlConnectionStringBuilder(connectionString);
+connection.Options = $"{connection.Options} -c pg_trgm.word_similarity_threshold={AdQueries.FuzzyThreshold.ToString(CultureInfo.InvariantCulture)}".Trim();
+
+builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connection.ConnectionString));
 builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>();
 
-// Keys that sign cookies and tokens are stored in Postgres, so sessions survive restarts and
-// several API instances can share them.
-builder.Services.AddDataProtection().PersistKeysToDbContext<AppDbContext>().SetApplicationName("Marketplace");
+// The keys that sign login cookies, tokens and challenges are stored in Postgres, so sessions survive
+// restarts. In production, set DataProtection:CertificatePath (a .pfx) so they are stored encrypted:
+// then a leaked database backup is not enough to forge a login.
+var dataProtection = builder.Services.AddDataProtection().PersistKeysToDbContext<AppDbContext>().SetApplicationName("Marketplace");
+string? keyCertificatePath = builder.Configuration["DataProtection:CertificatePath"];
+
+if (!string.IsNullOrWhiteSpace(keyCertificatePath))
+{
+    dataProtection.ProtectKeysWithCertificate(
+        X509CertificateLoader.LoadPkcs12FromFile(keyCertificatePath, builder.Configuration["DataProtection:CertificatePassword"]));
+}
 
 // ---------- HTTP basics ----------
 builder.Services.AddProblemDetails();
@@ -56,10 +72,26 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 });
 builder.Services.AddOpenApi();
 builder.Services.AddAppRateLimiting(builder.Configuration);
+
+// Request bodies are at most 1 MB. Only the upload endpoints allow more (WithRequestSizeLimit),
+// so nobody can make the server read 30 MB JSON documents (Kestrel's default) into memory.
+builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = RequestLimits.DefaultBytes);
+
+// Behind a reverse proxy (Caddy, nginx) the real client IP and scheme come from X-Forwarded-* headers.
+// Anyone can send those headers, so they are only trusted from the proxy networks listed in
+// ReverseProxy:TrustedNetworks (e.g. "172.18.0.0/16" for a Docker network). Without the list the
+// headers are ignored, and a client cannot pretend to be someone else to dodge rate limits.
+string[] trustedProxyNetworks = builder.Configuration.GetSection("ReverseProxy:TrustedNetworks").Get<string[]>() ?? [];
 builder.Services.Configure<ForwardedHeadersOptions>(o =>
 {
-    // Behind a reverse proxy (Caddy, nginx) the real client IP and scheme come from these headers.
     o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    o.KnownProxies.Clear();
+    o.KnownIPNetworks.Clear();
+
+    foreach (string network in trustedProxyNetworks)
+    {
+        o.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
+    }
 });
 
 // ---------- Identity: accounts, cookies, bearer tokens ----------
@@ -69,9 +101,9 @@ builder.Services
         o.User.RequireUniqueEmail = true;
         o.User.AllowedUserNameCharacters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-";
         o.Password.RequiredLength = 8;
-        o.Lockout.MaxFailedAccessAttempts = 5;
-        o.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(5);
-        o.Lockout.AllowedForNewUsers = true;
+        // No lockout: after a few wrong passwords the login asks for a proof-of-work challenge instead
+        // (see AuthEndpoints.LoginAsync). Identity still counts the failures in AccessFailedCount.
+        o.Lockout.AllowedForNewUsers = false;
     })
     .AddRoles<IdentityRole>()
     .AddSignInManager<AppSignInManager>()
@@ -82,7 +114,8 @@ builder.Services.ConfigureApplicationCookie(o =>
     o.Cookie.Name = "marketplace_session";
     o.Cookie.HttpOnly = true;                       // JavaScript cannot read it (XSS cannot steal it)
     o.Cookie.SameSite = SameSiteMode.Lax;           // other sites cannot send it with POST/PUT/DELETE (CSRF)
-    o.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+    // Production runs behind HTTPS: the cookie must never travel over plain HTTP.
+    o.Cookie.SecurePolicy = builder.Environment.IsProduction() ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
     o.ExpireTimeSpan = TimeSpan.FromDays(14);
     o.SlidingExpiration = true;
 
@@ -112,16 +145,18 @@ builder.Services.Configure<BearerTokenOptions>(IdentityConstants.BearerScheme, o
 });
 
 // ---------- Features ----------
+builder.Services.Configure<ChallengeOptions>(builder.Configuration.GetSection("Challenge"));
+builder.Services.AddSingleton<Challenges>();
+
 builder.Services.Configure<StorageOptions>(builder.Configuration.GetSection("Storage"));
 builder.Services.AddSingleton<IFileStorage, LocalFileStorage>();
 builder.Services.AddSingleton<OrphanImageCleanup>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<OrphanImageCleanup>());
 
-builder.Services.AddSignalR(o =>
-{
-    o.AddFilter<SessionHubFilter>();
-    o.MaximumReceiveMessageSize = 32 * 1024;
-});
+builder.Services.AddSignalR(o => o.MaximumReceiveMessageSize = 32 * 1024);
+builder.Services.AddSingleton<ChatConnections>();
+builder.Services.AddScoped<UserSessions>();
+builder.Services.Configure<ChatLimits>(builder.Configuration.GetSection("Chat"));
 builder.Services.AddScoped<ChatService>();
 
 builder.Services.Configure<AiOptions>(builder.Configuration.GetSection("Ai"));
@@ -135,6 +170,7 @@ if (ai.IsConfigured)
             new OpenAIClientOptions { Endpoint = new Uri(ai.Endpoint!), NetworkTimeout = TimeSpan.FromMinutes(2) })
         .AsIChatClient());
     builder.Services.AddScoped<ListingDraftGenerator>();
+    builder.Services.AddSingleton<AiConcurrency>();
 }
 
 builder.Services.AddHttpClient("demo-images", c =>
@@ -167,7 +203,11 @@ if (app.Environment.IsDevelopment() && app.Configuration.GetValue<bool>("Seed:De
 }
 
 // ---------- Request pipeline (order matters) ----------
-app.UseForwardedHeaders();
+if (trustedProxyNetworks.Length > 0)
+{
+    app.UseForwardedHeaders();
+}
+
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 
@@ -194,8 +234,8 @@ app.UseStaticFiles(new StaticFileOptions
 });
 
 app.UseAuthentication();
+app.UseRateLimiter();                              // before the session check: rejected requests cost no database query
 app.UseMiddleware<SessionValidationMiddleware>();
-app.UseRateLimiter();
 app.UseAuthorization();
 
 if (!app.Environment.IsProduction())

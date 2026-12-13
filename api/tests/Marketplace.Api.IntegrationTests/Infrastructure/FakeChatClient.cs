@@ -9,12 +9,22 @@ public sealed class FakeChatClient : IChatClient
     public List<ChatMessage> LastMessages { get; } = [];
     public ChatOptions? LastOptions { get; private set; }
 
-    public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+    // Runs before the answer: lets a test make the model slow, hang or fail.
+    // Gets the request's CancellationToken, like a real HTTP call to the model.
+    public Func<CancellationToken, Task>? BeforeAnswer { get; set; }
+
+    public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
     {
         LastMessages.Clear();
         LastMessages.AddRange(messages);
         LastOptions = options;
-        return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, NextResponse)));
+
+        if (BeforeAnswer is not null)
+        {
+            await BeforeAnswer(cancellationToken);
+        }
+
+        return new ChatResponse(new ChatMessage(ChatRole.Assistant, NextResponse));
     }
 
     public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>

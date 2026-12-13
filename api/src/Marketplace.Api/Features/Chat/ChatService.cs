@@ -4,6 +4,7 @@ using Marketplace.Api.Infrastructure.Database;
 using Marketplace.Api.Infrastructure.Storage;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Marketplace.Api.Features.Chat;
 
@@ -13,7 +14,14 @@ namespace Marketplace.Api.Features.Chat;
 //   - the ad's owner can only reply: the other person has to write first (no cold messages to strangers)
 //   - a block in either direction stops messages, except from admins
 //   - banned users cannot receive new messages
-public sealed class ChatService(AppDbContext db, IFileStorage storage, IHubContext<ChatHub, IChatHubClient> hub)
+//   - one user can start at most Chat:NewConversationsPerDay new conversations a day (spam)
+public sealed class ChatLimits
+{
+    public int NewConversationsPerDay { get; set; } = 20;
+}
+
+public sealed class ChatService(
+    AppDbContext db, IFileStorage storage, IHubContext<ChatHub, IChatHubClient> hub, IOptions<ChatLimits> options, TimeProvider time)
 {
     public const int PageSize = 50;
 
@@ -117,7 +125,7 @@ public sealed class ChatService(AppDbContext db, IFileStorage storage, IHubConte
 
     public async Task<(ChatMessageResponse? Message, IResult? Error)> SendAsync(string meId, int adId, string partnerUserName, string body, CancellationToken ct)
     {
-        body = body.Trim();
+        body = TextRules.Clean(body);
 
         if (body.Length is 0 or > ChatMessage.BodyMax)
         {
@@ -136,7 +144,16 @@ public sealed class ChatService(AppDbContext db, IFileStorage storage, IHubConte
             return (null, Problems.Forbidden("cannot_send", reason));
         }
 
-        var message = new ChatMessage { AdId = adId, SenderId = meId, ReceiverId = thread.Partner.Id, Body = body };
+        DateTime now = time.GetUtcNow().UtcDateTime;
+
+        if (!thread.Me.IsAdmin && !await ThreadExistsAsync(thread, ct)
+            && await CountConversationsStartedAsync(meId, since: now.AddDays(-1), ct) >= options.Value.NewConversationsPerDay)
+        {
+            return (null, Problems.TooManyRequests("too_many_new_conversations",
+                "You have started many new conversations today. Please try again tomorrow."));
+        }
+
+        var message = new ChatMessage { AdId = adId, SenderId = meId, ReceiverId = thread.Partner.Id, Body = body, SentAtUtc = now };
         db.ChatMessages.Add(message);
         await db.SaveChangesAsync(ct);
 
@@ -148,9 +165,20 @@ public sealed class ChatService(AppDbContext db, IFileStorage storage, IHubConte
         return (response, null);
     }
 
+    private Task<bool> ThreadExistsAsync(ThreadContext thread, CancellationToken ct) =>
+        db.ChatMessages.AnyAsync(m => m.AdId == thread.Ad.Id
+            && ((m.SenderId == thread.Me.Id && m.ReceiverId == thread.Partner.Id) || (m.SenderId == thread.Partner.Id && m.ReceiverId == thread.Me.Id)), ct);
+
+    // Counts the user's messages since the given time that were the first message of their thread.
+    private Task<int> CountConversationsStartedAsync(string userId, DateTime since, CancellationToken ct) =>
+        db.ChatMessages.CountAsync(m => m.SenderId == userId && m.SentAtUtc >= since
+            && !db.ChatMessages.Any(earlier => earlier.AdId == m.AdId && earlier.Id < m.Id
+                && ((earlier.SenderId == m.SenderId && earlier.ReceiverId == m.ReceiverId)
+                    || (earlier.SenderId == m.ReceiverId && earlier.ReceiverId == m.SenderId))), ct);
+
     public async Task MarkReadAsync(ThreadContext thread, CancellationToken ct)
     {
-        DateTime now = DateTime.UtcNow;
+        DateTime now = time.GetUtcNow().UtcDateTime;
 
         int changed = await db.ChatMessages
             .Where(m => m.AdId == thread.Ad.Id && m.SenderId == thread.Partner.Id && m.ReceiverId == thread.Me.Id && m.ReadAtUtc == null)

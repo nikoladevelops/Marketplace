@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace Marketplace.Api.Infrastructure.Database;
 
@@ -19,6 +20,15 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<UserBlock> UserBlocks => Set<UserBlock>();
     public DbSet<UserBanHistory> UserBanHistory => Set<UserBanHistory>();
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
+
+    // Makes parallel requests of the same user wait for each other until the current transaction ends
+    // (a Postgres advisory lock). Needed where "count, then insert" must not race, like the ad limit.
+    public Task LockUserAsync(string userId, CancellationToken ct) =>
+        Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtext({userId}))", ct);
+
+    // True when an insert failed because a unique index already contains the value.
+    public static bool IsUniqueViolation(DbUpdateException ex) =>
+        ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
 
     protected override void OnModelCreating(ModelBuilder b)
     {

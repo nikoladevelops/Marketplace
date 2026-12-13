@@ -14,17 +14,15 @@ public static class AdEndpoints
 {
     public const int DefaultPageSize = 24, MaxPageSize = 48;
 
-    // Minimum pg_trgm word similarity for a fuzzy match (0 = anything, 1 = exact).
-    private const double FuzzyThreshold = 0.3;
-
     public static void MapAdEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/ads").WithTags("Ads");
 
-        group.MapGet("/", SearchAsync).WithName("SearchAds");
-        group.MapGet("/by-ids", GetByIdsAsync).WithName("GetAdsByIds");
+        group.MapGet("/", SearchAsync).WithName("SearchAds").RequireRateLimiting(RateLimits.Searches);
+        group.MapGet("/by-ids", GetByIdsAsync).WithName("GetAdsByIds").RequireRateLimiting(RateLimits.Searches);
         group.MapGet("/{id:int}", GetAsync).WithName("GetAd");
-        group.MapPost("/", CreateAsync).WithName("CreateAd").Produces<AdDetails>(201).ProducesValidationProblem().ProducesProblem(409).RequireAuthorization();
+        group.MapPost("/", CreateAsync).WithName("CreateAd").Produces<AdDetails>(201).ProducesValidationProblem().ProducesProblem(409).ProducesProblem(429)
+            .RequireAuthorization().RequireRateLimiting(RateLimits.AdCreation);
         group.MapPut("/{id:int}", UpdateAsync).WithName("UpdateAd").Produces<AdDetails>().ProducesValidationProblem().ProducesProblem(403).ProducesProblem(404).RequireAuthorization();
         group.MapDelete("/{id:int}", DeleteAsync).WithName("DeleteAd").Produces(204).ProducesProblem(403).ProducesProblem(404).RequireAuthorization();
     }
@@ -39,13 +37,7 @@ public static class AdEndpoints
 
         if (term is not null)
         {
-            string like = AdQueries.LikeContains(term);
-
-            // Substring match on title/description, or a fuzzy (typo-tolerant) match on the title.
-            ads = ads.Where(a =>
-                EF.Functions.ILike(a.Title, like, @"\")
-                || EF.Functions.ILike(a.Description, like, @"\")
-                || EF.Functions.TrigramsWordSimilarity(term, a.Title) >= FuzzyThreshold);
+            ads = ads.MatchingText(term);
         }
 
         if (query.CategoryId is > 0)
@@ -139,13 +131,13 @@ public static class AdEndpoints
         }
 
         bool isOwner = viewerId == ad.Ad.OwnerId;
-        bool signedIn = viewerId is not null;
+        bool fullContact = isOwner || viewerIsAdmin;
 
         var owner = new AdOwnerResponse(
             ad.Owner.UserName!,
             ad.Owner.AvatarKey is null ? null : storage.GetUrl(ad.Owner.AvatarKey),
-            ContactVisibility.Resolve(ad.Owner.PhoneNumber, ad.Owner.ShowPhone, isOwner, viewerIsAdmin, signedIn, ContactVisibility.CensorPhone),
-            ContactVisibility.Resolve(ad.Owner.Email, ad.Owner.ShowEmail, isOwner, viewerIsAdmin, signedIn, ContactVisibility.CensorEmail),
+            ContactVisibility.Resolve(ad.Owner.PhoneNumber, ad.Owner.ShowPhone, fullContact, ContactVisibility.CensorPhone),
+            ContactVisibility.Resolve(ad.Owner.Email, ad.Owner.ShowEmail, fullContact, ContactVisibility.CensorEmail),
             ad.Owner.CreatedAtUtc);
 
         return TypedResults.Ok(new AdDetails(
@@ -160,6 +152,17 @@ public static class AdEndpoints
         AdWriteRequest request, HttpContext http, AppDbContext db, IFileStorage storage, CancellationToken ct)
     {
         string userId = http.User.GetUserId();
+        AdWriteRequest input = request.Cleaned();
+
+        if (await ValidateAsync(input, db, ct) is { } invalid)
+        {
+            return invalid;
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+
+        // Without the lock, parallel requests could all pass the count check below.
+        await db.LockUserAsync(userId, ct);
 
         // The limit depends on the role: 20 for sellers, 40 for premium. Role claims are current:
         // a role change rotates the security stamp, which ends older sessions.
@@ -170,18 +173,17 @@ public static class AdEndpoints
             return Problems.Conflict("ad_limit_reached", $"You can have at most {max} ads. Delete one or upgrade to Premium.");
         }
 
-        if (await ValidateReferencesAsync(request, userId, adId: null, db, ct) is { } invalid)
-        {
-            return invalid;
-        }
-
         var ad = new Ad { OwnerId = userId, CreatedAtUtc = DateTime.UtcNow };
-        Apply(ad, request);
+        Apply(ad, input);
         db.Ads.Add(ad);
         await db.SaveChangesAsync(ct);
 
-        await AttachImagesAsync(ad.Id, request.ImageIds, db, ct);
-        await db.SaveChangesAsync(ct);
+        if (!await ClaimImagesAsync(ad.Id, userId, input.ImageIds, db, ct))
+        {
+            return ImagesUnavailable(); // the transaction is rolled back when it is disposed
+        }
+
+        await transaction.CommitAsync(ct);
 
         var created = (await GetAsync(ad.Id, http, db, storage, ct)).Result;
 
@@ -193,8 +195,15 @@ public static class AdEndpoints
     private static async Task<IResult> UpdateAsync(
         int id, AdWriteRequest request, HttpContext http, AppDbContext db, IFileStorage storage, CancellationToken ct)
     {
-        string userId = http.User.GetUserId();
-        Ad? ad = await db.Ads.Include(a => a.Images).FirstOrDefaultAsync(a => a.Id == id, ct);
+        AdWriteRequest input = request.Cleaned();
+
+        if (await ValidateAsync(input, db, ct) is { } invalid)
+        {
+            return invalid;
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        Ad? ad = await db.Ads.FirstOrDefaultAsync(a => a.Id == id, ct);
 
         if (ad is null)
         {
@@ -202,30 +211,31 @@ public static class AdEndpoints
         }
 
         // Ownership check: only the owner or an admin may change an ad.
-        if (ad.OwnerId != userId && !http.User.IsAdmin())
+        if (ad.OwnerId != http.User.GetUserId() && !http.User.IsAdmin())
         {
             return Problems.Forbidden("not_owner", "You can only edit your own ads.");
         }
 
-        // Images must belong to the ad's owner (also when an admin edits).
-        if (await ValidateReferencesAsync(request, ad.OwnerId, ad.Id, db, ct) is { } invalid)
-        {
-            return invalid;
-        }
-
-        Apply(ad, request);
+        Apply(ad, input);
         ad.UpdatedAtUtc = DateTime.UtcNow;
-
-        // Images that are no longer referenced are deleted (row and file).
-        var removed = ad.Images.Where(i => !request.ImageIds.Contains(i.Id)).ToList();
-        db.AdImages.RemoveRange(removed);
-
-        await AttachImagesAsync(ad.Id, request.ImageIds, db, ct);
         await db.SaveChangesAsync(ct);
 
-        foreach (var image in removed)
+        // Images that are no longer listed are deleted (row now, file after the commit).
+        var removed = db.AdImages.Where(i => i.AdId == ad.Id && !input.ImageIds.Contains(i.Id));
+        var removedKeys = await removed.Select(i => i.StorageKey).ToListAsync(ct);
+        await removed.ExecuteDeleteAsync(ct);
+
+        // The images must belong to the ad's owner, also when an admin edits.
+        if (!await ClaimImagesAsync(ad.Id, ad.OwnerId, input.ImageIds, db, ct))
         {
-            await storage.DeleteAsync(image.StorageKey, ct);
+            return ImagesUnavailable();
+        }
+
+        await transaction.CommitAsync(ct);
+
+        foreach (string key in removedKeys)
+        {
+            await storage.DeleteAsync(key, ct);
         }
 
         return (await GetAsync(id, http, db, storage, ct)).Result;
@@ -263,45 +273,86 @@ public static class AdEndpoints
 
     private static void Apply(Ad ad, AdWriteRequest r)
     {
-        ad.Title = r.Title.Trim();
-        ad.Description = r.Description.Trim();
+        ad.Title = r.Title;
+        ad.Description = r.Description;
         ad.Price = decimal.Round(r.Price, 2);
-        ad.Location = r.Location.Trim();
+        ad.Location = r.Location;
         ad.Latitude = r.Latitude;
         ad.Longitude = r.Longitude;
         ad.CategoryId = r.CategoryId;
     }
 
-    // Checks what data annotations cannot: the category exists and every image id is an upload
-    // of this owner that is not used by another ad.
-    private static async Task<IResult?> ValidateReferencesAsync(AdWriteRequest r, string ownerId, int? adId, AppDbContext db, CancellationToken ct)
+    // Checks what data annotations cannot: lengths after cleaning, links, coordinates and the category.
+    private static async Task<IResult?> ValidateAsync(AdWriteRequest r, AppDbContext db, CancellationToken ct)
     {
-        if (!await db.Categories.AnyAsync(c => c.Id == r.CategoryId, ct))
+        var errors = new Dictionary<string, string[]>();
+
+        if (r.Title.Length < Ad.TitleMin)
         {
-            return Problems.Validation("categoryId", "Select a valid category.");
+            errors["title"] = [$"The title needs at least {Ad.TitleMin} visible characters."];
+        }
+
+        if (r.Description.Length < Ad.DescriptionMin)
+        {
+            errors["description"] = [$"The description needs at least {Ad.DescriptionMin} visible characters."];
+        }
+
+        if (r.Location.Length < Ad.LocationMin)
+        {
+            errors["location"] = [$"The location needs at least {Ad.LocationMin} visible characters."];
+        }
+
+        foreach (var (field, text) in new[] { ("title", r.Title), ("description", r.Description), ("location", r.Location) })
+        {
+            if (TextRules.ContainsLink(text))
+            {
+                errors[field] = ["Links are not allowed in ads. Buyers can contact you through the chat."];
+            }
+        }
+
+        if (r.Latitude.HasValue != r.Longitude.HasValue)
+        {
+            errors["latitude"] = ["Send both latitude and longitude, or neither."];
         }
 
         if (r.ImageIds.Distinct().Count() != r.ImageIds.Length)
         {
-            return Problems.Validation("imageIds", "The same image is listed twice.");
+            errors["imageIds"] = ["The same image is listed twice."];
         }
 
-        int usable = await db.AdImages.CountAsync(i =>
-            r.ImageIds.Contains(i.Id) && i.OwnerId == ownerId && (i.AdId == null || i.AdId == adId), ct);
-
-        return usable == r.ImageIds.Length
-            ? null
-            : Problems.Validation("imageIds", "One or more images do not exist or belong to someone else. Upload them again.");
-    }
-
-    private static async Task AttachImagesAsync(int adId, Guid[] imageIds, AppDbContext db, CancellationToken ct)
-    {
-        var images = await db.AdImages.Where(i => imageIds.Contains(i.Id)).ToListAsync(ct);
-
-        foreach (var image in images)
+        if (errors.Count == 0 && !await db.Categories.AnyAsync(c => c.Id == r.CategoryId, ct))
         {
-            image.AdId = adId;
-            image.SortOrder = Array.IndexOf(imageIds, image.Id);
+            errors["categoryId"] = ["Select a valid category."];
         }
+
+        return errors.Count == 0 ? null : Problems.Validation(errors);
     }
+
+    // Attaches the images to the ad with one UPDATE that only touches images of this owner which are
+    // free or already on this ad. If two requests race for the same image, Postgres makes the second
+    // UPDATE wait for the first, and it then finds the image taken. Returns false if any image was unavailable.
+    private static async Task<bool> ClaimImagesAsync(int adId, string ownerId, Guid[] imageIds, AppDbContext db, CancellationToken ct)
+    {
+        int claimed = await db.AdImages
+            .Where(i => imageIds.Contains(i.Id) && i.OwnerId == ownerId && (i.AdId == null || i.AdId == adId))
+            .ExecuteUpdateAsync(s => s.SetProperty(i => i.AdId, adId), ct);
+
+        if (claimed != imageIds.Length)
+        {
+            return false;
+        }
+
+        // The order of the ids is the display order; the first one is the main image.
+        for (int order = 0; order < imageIds.Length; order++)
+        {
+            Guid imageId = imageIds[order];
+            int sortOrder = order;
+            await db.AdImages.Where(i => i.Id == imageId).ExecuteUpdateAsync(s => s.SetProperty(i => i.SortOrder, sortOrder), ct);
+        }
+
+        return true;
+    }
+
+    private static IResult ImagesUnavailable() =>
+        Problems.Validation("imageIds", "One or more images do not exist, belong to someone else or are used by another ad. Upload them again.");
 }

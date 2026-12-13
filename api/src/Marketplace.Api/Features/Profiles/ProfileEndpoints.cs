@@ -23,6 +23,8 @@ public sealed record PublicProfileResponse(
     bool IsAdmin,
     bool IsBlockedByMe);
 
+public sealed record ContactDetailsResponse(string? Phone, string? Email);
+
 // The signed-in user's own editable profile.
 public sealed record MyProfileResponse(
     string UserName,
@@ -50,11 +52,15 @@ public static class ProfileEndpoints
         var users = app.MapGroup("/api/users").WithTags("Profiles");
         users.MapGet("/{userName}", GetPublicAsync).WithName("GetPublicProfile");
         users.MapGet("/{userName}/ads", GetUserAdsAsync).WithName("GetUserAds");
+        users.MapGet("/{userName}/contact", RevealContactAsync).WithName("RevealContact")
+            .Produces<ContactDetailsResponse>().ProducesProblem(403).ProducesProblem(404).ProducesProblem(429)
+            .RequireAuthorization().RequireRateLimiting(RateLimits.ContactReveals);
 
         var me = app.MapGroup("/api/me").WithTags("Profiles").RequireAuthorization();
         me.MapGet("/profile", GetMineAsync).WithName("GetMyProfile");
         me.MapPut("/profile", UpdateMineAsync).WithName("UpdateMyProfile");
-        me.MapPut("/avatar", UploadAvatarAsync).WithName("UploadAvatar").RequireRateLimiting(RateLimits.Uploads).DisableAntiforgery();
+        me.MapPut("/avatar", UploadAvatarAsync).WithName("UploadAvatar")
+            .RequireRateLimiting(RateLimits.Uploads).WithRequestSizeLimit(RequestLimits.OneImageBytes).DisableAntiforgery();
         me.MapDelete("/avatar", DeleteAvatarAsync).WithName("DeleteAvatar");
         me.MapPost("/password", ChangePasswordAsync).WithName("ChangePassword").RequireRateLimiting(RateLimits.Auth);
     }
@@ -80,18 +86,51 @@ public static class ProfileEndpoints
             return TypedResults.Problem(statusCode: 404, title: "Not Found", detail: "No such user.");
         }
 
-        bool isOwner = viewerId == user.Id;
+        bool fullContact = viewerId == user.Id || viewerIsAdmin;
 
         return TypedResults.Ok(new PublicProfileResponse(
             user.UserName!,
             user.Description,
             user.AvatarKey is null ? null : storage.GetUrl(user.AvatarKey),
             user.CreatedAtUtc,
-            ContactVisibility.Resolve(user.PhoneNumber, user.ShowPhone, isOwner, viewerIsAdmin, viewerId is not null, ContactVisibility.CensorPhone),
-            ContactVisibility.Resolve(user.Email, user.ShowEmail, isOwner, viewerIsAdmin, viewerId is not null, ContactVisibility.CensorEmail),
+            ContactVisibility.Resolve(user.PhoneNumber, user.ShowPhone, fullContact, ContactVisibility.CensorPhone),
+            ContactVisibility.Resolve(user.Email, user.ShowEmail, fullContact, ContactVisibility.CensorEmail),
             user.Status == AccountStatus.Banned,
             user.IsAdmin,
             user.IsBlockedByMe));
+    }
+
+    // The "Show phone number" button. Rate limited per user, so one account cannot collect
+    // the contact details of every seller.
+    private static async Task<IResult> RevealContactAsync(string userName, HttpContext http, AppDbContext db, CancellationToken ct)
+    {
+        string viewerId = http.User.GetUserId();
+        bool viewerIsAdmin = http.User.IsAdmin();
+
+        var user = await db.Users.AsNoTracking()
+            .Where(u => u.NormalizedUserName == userName.ToUpperInvariant())
+            .Select(u => new
+            {
+                u.Id, u.PhoneNumber, u.ShowPhone, u.Email, u.ShowEmail, u.Status,
+                HasBlockedViewer = db.UserBlocks.Any(b => b.BlockerId == u.Id && b.BlockedId == viewerId),
+            })
+            .FirstOrDefaultAsync(ct);
+
+        if (user is null || (user.Status == AccountStatus.Banned && !viewerIsAdmin))
+        {
+            return Problems.NotFound("No such user.");
+        }
+
+        if (user.HasBlockedViewer && !viewerIsAdmin)
+        {
+            return Problems.Forbidden("blocked", "This user does not share contact details with you.");
+        }
+
+        bool everything = viewerIsAdmin || user.Id == viewerId;
+
+        return TypedResults.Ok(new ContactDetailsResponse(
+            everything || user.ShowPhone ? user.PhoneNumber : null,
+            everything || user.ShowEmail ? user.Email : null));
     }
 
     private static async Task<Ok<PagedResult<AdSummary>>> GetUserAdsAsync(
@@ -132,8 +171,15 @@ public static class ProfileEndpoints
             return TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["phoneNumber"] = ["Use 8 to 15 digits, without spaces or symbols."] });
         }
 
+        string description = TextRules.Clean(request.Description);
+
+        if (TextRules.ContainsLink(description))
+        {
+            return TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["description"] = ["Links are not allowed in profiles."] });
+        }
+
         AppUser user = await db.Users.FirstAsync(u => u.Id == http.User.GetUserId(), ct);
-        user.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+        user.Description = description.Length == 0 ? null : description;
         user.PhoneNumber = phone;
         user.ShowPhone = request.ShowPhone;
         user.ShowEmail = request.ShowEmail;
@@ -145,9 +191,9 @@ public static class ProfileEndpoints
     private static async Task<Results<Ok<MyProfileResponse>, ValidationProblem>> UploadAvatarAsync(
         IFormFile file, HttpContext http, AppDbContext db, IFileStorage storage, CancellationToken ct)
     {
-        var (image, error) = await ImageValidator.ReadAsync(file, ct);
+        var (jpeg, error) = await ImageProcessor.ReadAsync(file, ImageProcessor.AvatarSide, ct);
 
-        if (image is null)
+        if (jpeg is null)
         {
             return TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["file"] = [error!] });
         }
@@ -155,7 +201,7 @@ public static class ProfileEndpoints
         AppUser user = await db.Users.FirstAsync(u => u.Id == http.User.GetUserId(), ct);
         string? oldKey = user.AvatarKey;
 
-        user.AvatarKey = await storage.SaveAsync(new MemoryStream(image.Bytes), "avatars", image.Kind.Extension, ct);
+        user.AvatarKey = await storage.SaveAsync(new MemoryStream(jpeg), "avatars", ImageProcessor.Extension, ct);
         await db.SaveChangesAsync(ct);
 
         if (oldKey is not null)
@@ -184,7 +230,7 @@ public static class ProfileEndpoints
     // Changing the password rotates the security stamp, which signs out every other session.
     // The current cookie session is renewed so the user stays signed in here.
     private static async Task<Results<NoContent, ValidationProblem>> ChangePasswordAsync(
-        ChangePasswordRequest request, HttpContext http, UserManager<AppUser> users, SignInManager<AppUser> signIn)
+        ChangePasswordRequest request, HttpContext http, UserManager<AppUser> users, SignInManager<AppUser> signIn, UserSessions sessions)
     {
         AppUser user = (await users.FindByIdAsync(http.User.GetUserId()))!;
         IdentityResult result = await users.ChangePasswordAsync(user, request.CurrentPassword, request.NewPassword);
@@ -197,6 +243,8 @@ public static class ProfileEndpoints
                     result.Errors.Select(e => e.Description).ToArray(),
             });
         }
+
+        sessions.CloseConnections(user.Id);
 
         var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
 

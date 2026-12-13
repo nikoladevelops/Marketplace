@@ -6,30 +6,26 @@ public sealed record ContactInfo(string Value, bool IsCensored);
 
 public static class ContactVisibility
 {
-    // Rules (same as the old app):
+    // What ad and profile pages show:
     //   empty value                    -> hidden
     //   owner or admin                 -> real value
     //   owner chose not to show it     -> hidden
-    //   anonymous visitor              -> censored
-    //   signed-in visitor              -> real value
-    public static ContactInfo? Resolve(string? raw, bool ownerWantsShown, bool viewerIsOwner, bool viewerIsAdmin, bool viewerIsSignedIn, Func<string, string> censor)
+    //   anyone else                    -> masked
+    // Other users get the real value only through GET /api/users/{name}/contact, which is
+    // rate limited, so bots cannot collect phone numbers by walking through every ad.
+    public static ContactInfo? Resolve(string? raw, bool ownerWantsShown, bool viewerIsOwnerOrAdmin, Func<string, string> censor)
     {
         if (string.IsNullOrWhiteSpace(raw))
         {
             return null;
         }
 
-        if (viewerIsOwner || viewerIsAdmin)
+        if (viewerIsOwnerOrAdmin)
         {
             return new ContactInfo(raw, false);
         }
 
-        if (!ownerWantsShown)
-        {
-            return null;
-        }
-
-        return viewerIsSignedIn ? new ContactInfo(raw, false) : new ContactInfo(censor(raw), true);
+        return ownerWantsShown ? new ContactInfo(censor(raw), true) : null;
     }
 
     public static string CensorPhone(string phone)
