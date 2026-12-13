@@ -119,7 +119,7 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<OrphanImageCleanup
 
 builder.Services.AddSignalR(o =>
 {
-    o.AddFilter<BannedUserHubFilter>();
+    o.AddFilter<SessionHubFilter>();
     o.MaximumReceiveMessageSize = 32 * 1024;
 });
 builder.Services.AddScoped<ChatService>();

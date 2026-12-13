@@ -6,7 +6,7 @@
   },
   "servers": [
     {
-      "url": "http://localhost:5081"
+      "url": "http://localhost:5097"
     }
   ],
   "paths": {
@@ -3083,7 +3083,9 @@
           "isBlockedByMe",
           "hasBlockedMe",
           "canSend",
+          "cannotSendReason",
           "alreadyReported",
+          "canReport",
           "canSharePhone"
         ],
         "type": "object",
@@ -3112,7 +3114,16 @@
           "canSend": {
             "type": "boolean"
           },
+          "cannotSendReason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "alreadyReported": {
+            "type": "boolean"
+          },
+          "canReport": {
             "type": "boolean"
           },
           "canSharePhone": {

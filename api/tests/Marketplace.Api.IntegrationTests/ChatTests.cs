@@ -11,7 +11,7 @@ public sealed record MessageDto(long Id, int AdId, string SenderUserName, string
 
 public sealed record ConversationDto(int AdId, string AdTitle, string PartnerUserName, string LastMessage, int UnreadCount);
 
-public sealed record ThreadDto(List<MessageDto> Messages, bool HasOlder, bool IsBlockedByMe, bool HasBlockedMe, bool CanSend, bool AlreadyReported);
+public sealed record ThreadDto(List<MessageDto> Messages, bool HasOlder, bool IsBlockedByMe, bool HasBlockedMe, bool CanSend, string? CannotSendReason, bool AlreadyReported, bool CanReport);
 
 public sealed class ChatTests(ApiFactory factory) : IClassFixture<ApiFactory>
 {
@@ -57,6 +57,46 @@ public sealed class ChatTests(ApiFactory factory) : IClassFixture<ApiFactory>
 
         send.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         read.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task The_ad_owner_can_reply_but_cannot_cold_message_strangers()
+    {
+        TestUser seller = await factory.CreateUserAsync();
+        TestUser buyer = await factory.CreateUserAsync();
+        TestUser stranger = await factory.CreateUserAsync();
+        AdDto ad = await seller.Client.CreateAdAsync();
+
+        var coldMessage = await SendAsync(seller, ad.Id, stranger.UserName, "Want to buy my phone?");
+        await SendAsync(buyer, ad.Id, seller.UserName, "Is the price negotiable?");
+        var reply = await SendAsync(seller, ad.Id, buyer.UserName, "A little, make an offer.");
+
+        coldMessage.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await coldMessage.ProblemCodeAsync()).ShouldBe("cannot_send");
+        var strangerThread = await (await seller.Client.GetAsync(ThreadUrl(ad.Id, stranger.UserName))).ReadAsync<ThreadDto>();
+        strangerThread.CanSend.ShouldBeFalse();
+        strangerThread.CannotSendReason.ShouldNotBeNullOrEmpty();
+        strangerThread.CanReport.ShouldBeFalse();
+        reply.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        var buyersView = await (await buyer.Client.GetAsync(ThreadUrl(ad.Id, seller.UserName))).ReadAsync<ThreadDto>();
+        buyersView.Messages.Select(m => m.Body).ShouldBe(["Is the price negotiable?", "A little, make an offer."]);
+        buyersView.CanSend.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Nobody_can_message_a_banned_user()
+    {
+        TestUser seller = await factory.CreateUserAsync();
+        TestUser buyer = await factory.CreateUserAsync();
+        AdDto ad = await seller.Client.CreateAdAsync();
+        await SendAsync(buyer, ad.Id, seller.UserName, "Hello");
+        await BanAsync(buyer.Id);
+
+        var response = await SendAsync(seller, ad.Id, buyer.UserName, "Are you there?");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await response.ProblemCodeAsync()).ShouldBe("cannot_send");
     }
 
     [Fact]
@@ -126,6 +166,19 @@ public sealed class ChatTests(ApiFactory factory) : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public async Task A_chat_where_the_other_person_never_wrote_cannot_be_reported()
+    {
+        TestUser seller = await factory.CreateUserAsync();
+        TestUser buyer = await factory.CreateUserAsync();
+        AdDto ad = await seller.Client.CreateAdAsync();
+
+        var report = await buyer.Client.PostAsJsonAsync(ThreadUrl(ad.Id, seller.UserName) + "/report",
+            new { reason = "Spam", description = "Reporting someone who never wrote to me." });
+
+        report.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task Messages_arrive_in_real_time_over_SignalR()
     {
         TestUser seller = await factory.CreateUserAsync();
@@ -145,8 +198,35 @@ public sealed class ChatTests(ApiFactory factory) : IClassFixture<ApiFactory>
         message.SenderUserName.ShouldBe(buyer.UserName);
     }
 
+    // A WebSocket stays open for hours: ending the session must also end what it can do.
+    [Theory]
+    [InlineData("ban")]
+    [InlineData("logout-everywhere")]
+    public async Task An_ended_session_cannot_keep_using_an_open_hub_connection(string howTheSessionEnds)
+    {
+        TestUser seller = await factory.CreateUserAsync();
+        TestUser buyer = await factory.CreateUserAsync();
+        AdDto ad = await seller.Client.CreateAdAsync();
+        var (buyerClient, buyerTokens) = await factory.CreateBearerClientAsync(buyer.UserName);
+
+        await using HubConnection connection = Connect(buyerTokens.AccessToken);
+        await connection.StartAsync();
+        await connection.InvokeAsync("MarkThreadRead", ad.Id, seller.UserName); // works while the session is valid
+
+        if (howTheSessionEnds == "ban")
+        {
+            await BanAsync(buyer.Id);
+        }
+        else
+        {
+            (await buyerClient.PostAsync("/api/auth/logout-everywhere", null)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        }
+
+        await Should.ThrowAsync<Exception>(() => connection.InvokeAsync("MarkThreadRead", ad.Id, seller.UserName));
+    }
+
     [Fact]
-    public async Task Banned_user_cannot_use_an_open_hub_connection()
+    public async Task Messages_can_only_be_sent_over_rest_so_the_rate_limit_always_applies()
     {
         TestUser seller = await factory.CreateUserAsync();
         TestUser buyer = await factory.CreateUserAsync();
@@ -155,28 +235,61 @@ public sealed class ChatTests(ApiFactory factory) : IClassFixture<ApiFactory>
 
         await using HubConnection connection = Connect(buyerTokens.AccessToken);
         await connection.StartAsync();
-        var sent = await connection.InvokeAsync<MessageDto>("SendMessage", ad.Id, seller.UserName, "Before the ban");
-        sent.Body.ShouldBe("Before the ban");
 
-        await factory.UseDbAsync(async db =>
+        await Should.ThrowAsync<Exception>(() => connection.InvokeAsync<MessageDto>("SendMessage", ad.Id, seller.UserName, "Spam"));
+    }
+
+    private Task BanAsync(string userId) =>
+        factory.UseDbAsync(async db =>
         {
-            var user = await db.Users.FindAsync(buyer.Id);
+            var user = await db.Users.FindAsync(userId);
             user!.Status = AccountStatus.Banned;
             await db.SaveChangesAsync();
         });
-
-        await Should.ThrowAsync<Exception>(() => connection.InvokeAsync<MessageDto>("SendMessage", ad.Id, seller.UserName, "After the ban"));
-    }
 
     private HubConnection Connect(string accessToken) =>
         new HubConnectionBuilder()
             .WithUrl(new Uri(factory.Server.BaseAddress, "/hubs/chat"), o =>
             {
+                // A real WebSocket through the in-memory test server, like a browser: after connecting,
+                // hub calls no longer pass through the HTTP middleware, only through the hub filter.
                 o.HttpMessageHandlerFactory = _ => factory.Server.CreateHandler();
                 o.AccessTokenProvider = () => Task.FromResult<string?>(accessToken);
-                o.Transports = HttpTransportType.LongPolling; // the in-memory test server has no real WebSockets
+                o.Transports = HttpTransportType.WebSockets;
+                o.WebSocketFactory = async (context, ct) =>
+                {
+                    var socketClient = factory.Server.CreateWebSocketClient();
+                    socketClient.ConfigureRequest = r => r.Headers.Authorization = $"Bearer {accessToken}";
+                    return await socketClient.ConnectAsync(context.Uri, ct);
+                };
             })
             .Build();
 
     private sealed record UnreadDto(int Count);
+}
+
+public sealed class LowMessageRateLimitFactory : ApiFactory
+{
+    protected override void AddSettings(IDictionary<string, string?> settings) => settings["RateLimits:MessagesPerMinute"] = "3";
+}
+
+public sealed class MessageRateLimitTests(LowMessageRateLimitFactory factory) : IClassFixture<LowMessageRateLimitFactory>
+{
+    [Fact]
+    public async Task Sending_messages_is_rate_limited_per_user()
+    {
+        TestUser seller = await factory.CreateUserAsync();
+        TestUser buyer = await factory.CreateUserAsync();
+        AdDto ad = await seller.Client.CreateAdAsync();
+        var statuses = new List<HttpStatusCode>();
+
+        for (int i = 0; i < 5; i++)
+        {
+            var response = await buyer.Client.PostAsJsonAsync($"/api/chat/threads/{ad.Id}/{seller.UserName}/messages", new { body = $"Message {i}" });
+            statuses.Add(response.StatusCode);
+        }
+
+        statuses.Take(3).ShouldAllBe(s => s == HttpStatusCode.OK);
+        statuses.Skip(3).ShouldAllBe(s => s == HttpStatusCode.TooManyRequests);
+    }
 }

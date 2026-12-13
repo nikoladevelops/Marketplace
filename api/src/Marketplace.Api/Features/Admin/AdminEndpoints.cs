@@ -57,8 +57,9 @@ public sealed record ResolveReportRequest(ReportAction Action);
 
 public sealed record BanHistoryResponse(BanAction Action, string? Reason, string? AdminUserName, DateTime PerformedAtUtc);
 
-// Everything here requires the Admin role. Admins cannot ban, delete or demote themselves
-// or other admins, so one compromised admin cannot lock everyone else out.
+// Everything here requires the Admin role. Admins cannot ban, delete or change the roles of
+// themselves or other admins, so one compromised admin cannot lock everyone else out.
+// Demoting an admin is done on the server: dotnet run -- user:remove-role --user x --role Admin.
 public static class AdminEndpoints
 {
     public static void MapAdminEndpoints(this IEndpointRouteBuilder app)
@@ -216,18 +217,12 @@ public static class AdminEndpoints
             return Problems.Validation("role", $"Unknown role. Use one of: {string.Join(", ", Roles.All)}.");
         }
 
-        if (userId == http.User.GetUserId())
+        if (await GuardTargetAsync(userId, http.User.GetUserId(), users) is { } refused)
         {
-            return Problems.Forbidden("self_modification", "You cannot change your own roles.");
+            return refused;
         }
 
-        AppUser? target = await users.FindByIdAsync(userId);
-
-        if (target is null)
-        {
-            return Problems.NotFound("No such user.");
-        }
-
+        AppUser target = (await users.FindByIdAsync(userId))!;
         bool has = await users.IsInRoleAsync(target, roleName);
 
         if (has == add)
@@ -280,7 +275,7 @@ public static class AdminEndpoints
         return TypedResults.NoContent();
     }
 
-    // Admins may not act on themselves or on other admins.
+    // Admins may not act on themselves or on other admins. Returns null when the target is fine.
     private static async Task<IResult?> GuardTargetAsync(string targetId, string adminId, UserManager<AppUser> users)
     {
         if (targetId == adminId)
@@ -296,7 +291,7 @@ public static class AdminEndpoints
         }
 
         return await users.IsInRoleAsync(target, Roles.Admin)
-            ? Problems.Forbidden("admin_target", "Administrators cannot be banned or deleted. Remove the Admin role first.")
+            ? Problems.Forbidden("admin_target", "Administrators can only be changed from the server command line (dotnet run -- user:remove-role).")
             : null;
     }
 

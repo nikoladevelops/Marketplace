@@ -35,7 +35,9 @@ public sealed record ThreadResponse(
     bool IsBlockedByMe,
     bool HasBlockedMe,
     bool CanSend,
+    string? CannotSendReason,
     bool AlreadyReported,
+    bool CanReport,
     bool CanSharePhone);
 
 public sealed record SendMessageRequest([property: Required, StringLength(ChatMessage.BodyMax, MinimumLength = 1)] string Body);

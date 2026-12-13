@@ -64,6 +64,44 @@ public sealed class AuthTests(ApiFactory factory) : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public async Task An_email_or_user_name_that_is_already_taken_is_rejected_in_any_letter_case()
+    {
+        TestUser existing = await factory.CreateUserAsync();
+        HttpClient client = factory.CreateClient();
+
+        var sameEmail = await client.PostAsJsonAsync("/api/auth/register",
+            new { userName = "newperson1", email = existing.Email.ToUpperInvariant(), password = ApiFactory.Password });
+        var sameName = await client.PostAsJsonAsync("/api/auth/register",
+            new { userName = existing.UserName.ToUpperInvariant(), email = "newperson2@example.com", password = ApiFactory.Password });
+
+        sameEmail.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await sameEmail.Content.ReadAsStringAsync()).ShouldContain("email");
+        sameName.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await sameName.Content.ReadAsStringAsync()).ShouldContain("userName");
+
+        // The original account still signs in with its own password.
+        (await client.PostAsJsonAsync("/api/auth/login", new { login = existing.Email, password = ApiFactory.Password })).StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Registration_ignores_roles_sent_by_the_client()
+    {
+        HttpClient client = factory.CreateClient();
+
+        var response = await client.PostAsJsonAsync("/api/auth/register", new
+        {
+            userName = "sneaky",
+            email = "sneaky@example.com",
+            password = ApiFactory.Password,
+            roles = new[] { Roles.Admin },
+            status = "Active",
+        });
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await response.ReadAsync<MeDto>()).Roles.ShouldBe([Roles.Seller]);
+    }
+
+    [Fact]
     public async Task Wrong_password_and_unknown_user_get_the_same_answer()
     {
         TestUser user = await factory.CreateUserAsync();

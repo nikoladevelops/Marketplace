@@ -16,6 +16,9 @@ export interface ThreadResponse {
   isBlockedByMe: boolean;
   hasBlockedMe: boolean;
   canSend: boolean;
+  /** @nullable */
+  cannotSendReason: string | null;
   alreadyReported: boolean;
+  canReport: boolean;
   canSharePhone: boolean;
 }

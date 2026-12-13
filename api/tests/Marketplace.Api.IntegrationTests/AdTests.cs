@@ -77,20 +77,50 @@ public sealed class AdTests(ApiFactory factory) : IClassFixture<ApiFactory>
         (await response.Content.ReadAsStringAsync()).ShouldContain("imageIds");
     }
 
-    [Fact]
-    public async Task Only_the_owner_can_edit_or_delete()
+    // A Premium account has more ads, not more rights: it cannot touch other people's ads either.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(Roles.Premium)]
+    public async Task Users_cannot_edit_or_delete_someone_elses_ad(string? attackerRole)
     {
         TestUser owner = await factory.CreateUserAsync();
-        TestUser stranger = await factory.CreateUserAsync();
-        AdDto ad = await owner.Client.CreateAdAsync();
-        Guid strangersImage = await stranger.Client.UploadImageAsync();
+        TestUser attacker = await factory.CreateUserAsync(attackerRole);
+        AdDto ad = await owner.Client.CreateAdAsync(title: "Original title");
+        Guid attackersImage = await attacker.Client.UploadImageAsync();
 
-        var edit = await stranger.Client.PutAsJsonAsync($"/api/ads/{ad.Id}", TestData.NewAd(strangersImage, title: "Hacked"));
-        var delete = await stranger.Client.DeleteAsync($"/api/ads/{ad.Id}");
+        var edit = await attacker.Client.PutAsJsonAsync($"/api/ads/{ad.Id}", TestData.NewAd(attackersImage, title: "Hacked"));
+        var delete = await attacker.Client.DeleteAsync($"/api/ads/{ad.Id}");
 
         edit.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await edit.ProblemCodeAsync()).ShouldBe("not_owner");
         delete.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-        (await factory.CreateClient().GetAsync($"/api/ads/{ad.Id}")).StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        AdDto unchanged = await (await factory.CreateClient().GetAsync($"/api/ads/{ad.Id}")).ReadAsync<AdDto>();
+        unchanged.Title.ShouldBe("Original title");
+        unchanged.Images.Single().Id.ShouldBe(ad.Images[0].Id);
+    }
+
+    [Fact]
+    public async Task Visitors_cannot_edit_or_delete_an_ad()
+    {
+        TestUser owner = await factory.CreateUserAsync();
+        AdDto ad = await owner.Client.CreateAdAsync();
+        HttpClient anonymous = factory.CreateClient();
+
+        (await anonymous.PutAsJsonAsync($"/api/ads/{ad.Id}", TestData.NewAd(ad.Images[0].Id))).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await anonymous.DeleteAsync($"/api/ads/{ad.Id}")).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task An_image_already_used_by_one_ad_cannot_be_moved_to_another()
+    {
+        TestUser owner = await factory.CreateUserAsync();
+        AdDto first = await owner.Client.CreateAdAsync();
+
+        var second = await owner.Client.PostAsJsonAsync("/api/ads", TestData.NewAd(first.Images[0].Id, title: "Second ad"));
+
+        second.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await second.Content.ReadAsStringAsync()).ShouldContain("imageIds");
     }
 
     [Fact]
@@ -120,6 +150,10 @@ public sealed class AdTests(ApiFactory factory) : IClassFixture<ApiFactory>
         var delete = await admin.Client.DeleteAsync($"/api/ads/{ad.Id}");
 
         edit.StatusCode.ShouldBe(HttpStatusCode.OK);
+        AdDto edited = await edit.ReadAsync<AdDto>();
+        edited.Title.ShouldBe("Fixed by admin");
+        edited.Owner.UserName.ShouldBe(owner.UserName); // editing never moves the ad to the admin
+
         delete.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         (await factory.CreateClient().GetAsync($"/api/ads/{ad.Id}")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
@@ -226,6 +260,7 @@ public sealed class AdSearchTests(ApiFactory factory) : IClassFixture<ApiFactory
         (await Titles("q=%25")).ShouldBeEmpty();                                // "%" is a literal, not a wildcard
     }
 
+
     [Fact]
     public async Task Paging_is_clamped_and_reports_totals()
     {
@@ -233,5 +268,29 @@ public sealed class AdSearchTests(ApiFactory factory) : IClassFixture<ApiFactory
 
         page.Page.ShouldBe(1);
         page.PageSize.ShouldBe(48);
+    }
+}
+
+// Own database: the attack strings must find nothing, which other tests' ads could disturb.
+public sealed class SqlInjectionTests(ApiFactory factory) : IClassFixture<ApiFactory>
+{
+    // Every query goes through EF Core, which sends user input as parameters, never as SQL text.
+    [Theory]
+    [InlineData("'; DROP TABLE \"Ads\"; --")]
+    [InlineData("' OR '1'='1")]
+    [InlineData("\\'); DELETE FROM \"AspNetUsers\"; --")]
+    public async Task Sql_in_search_fields_is_treated_as_plain_text(string attack)
+    {
+        TestUser seller = await factory.CreateUserAsync();
+        AdDto ad = await seller.Client.CreateAdAsync(title: "Wooden chair");
+        HttpClient client = factory.CreateClient();
+        string q = Uri.EscapeDataString(attack);
+
+        var search = await client.GetAsync($"/api/ads?q={q}&location={q}");
+
+        search.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await search.ReadAsync<PagedDto<AdSummaryDto>>()).Items.ShouldBeEmpty();
+        (await client.GetAsync($"/api/ads/{ad.Id}")).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await seller.Client.GetAsync("/api/auth/me")).StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 }

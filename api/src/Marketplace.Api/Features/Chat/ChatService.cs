@@ -10,6 +10,7 @@ namespace Marketplace.Api.Features.Chat;
 // All chat rules live here, shared by the REST endpoints and the SignalR hub:
 //   - a thread is (ad, me, partner) and one of the two must own the ad
 //   - nobody can message themselves
+//   - the ad's owner can only reply: the other person has to write first (no cold messages to strangers)
 //   - a block in either direction stops messages, except from admins
 //   - banned users cannot receive new messages
 public sealed class ChatService(AppDbContext db, IFileStorage storage, IHubContext<ChatHub, IChatHubClient> hub)
@@ -86,11 +87,17 @@ public sealed class ChatService(AppDbContext db, IFileStorage storage, IHubConte
         return (blocks.Contains(meId), blocks.Contains(partnerId));
     }
 
+    // Null means "you may send"; otherwise the reason, ready to show to the user.
     public async Task<string?> CanSendAsync(ThreadContext thread, CancellationToken ct)
     {
         if (thread.Partner.Status == AccountStatus.Banned)
         {
             return "This user is no longer available.";
+        }
+
+        if (thread.Ad.OwnerId == thread.Me.Id && !await PartnerHasWrittenAsync(thread, ct))
+        {
+            return "You can reply once this person has written to you about your ad.";
         }
 
         if (thread.Me.IsAdmin)
@@ -100,8 +107,13 @@ public sealed class ChatService(AppDbContext db, IFileStorage storage, IHubConte
 
         var (blockedByMe, hasBlockedMe) = await GetBlocksAsync(thread.Me.Id, thread.Partner.Id, ct);
 
-        return blockedByMe || hasBlockedMe ? "Messaging is unavailable because one of you has blocked the other." : null;
+        return blockedByMe ? "You blocked this user. Unblock them to send messages."
+            : hasBlockedMe ? "You cannot send messages to this user."
+            : null;
     }
+
+    public Task<bool> PartnerHasWrittenAsync(ThreadContext thread, CancellationToken ct) =>
+        db.ChatMessages.AnyAsync(m => m.AdId == thread.Ad.Id && m.SenderId == thread.Partner.Id && m.ReceiverId == thread.Me.Id, ct);
 
     public async Task<(ChatMessageResponse? Message, IResult? Error)> SendAsync(string meId, int adId, string partnerUserName, string body, CancellationToken ct)
     {

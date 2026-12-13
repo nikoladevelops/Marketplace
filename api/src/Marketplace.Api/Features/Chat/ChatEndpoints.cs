@@ -55,8 +55,10 @@ public static class ChatEndpoints
         }
 
         var (blockedByMe, hasBlockedMe) = await chat.GetBlocksAsync(meId, thread.Partner.Id, ct);
-        bool canSend = await chat.CanSendAsync(thread, ct) is null;
+        string? cannotSendReason = await chat.CanSendAsync(thread, ct);
+        bool canSend = cannotSendReason is null;
         bool reported = await db.ChatReports.AnyAsync(r => r.ReporterId == meId && r.AdId == adId && r.ReportedUserId == thread.Partner.Id, ct);
+        bool canReport = !reported && !thread.Partner.IsAdmin && await chat.PartnerHasWrittenAsync(thread, ct);
         string? myPhone = await db.Users.Where(u => u.Id == meId).Select(u => u.PhoneNumber).FirstAsync(ct);
 
         return TypedResults.Ok(new ThreadResponse(
@@ -67,7 +69,9 @@ public static class ChatEndpoints
             blockedByMe,
             hasBlockedMe,
             canSend,
+            cannotSendReason,
             reported,
+            canReport,
             CanSharePhone: canSend && PhoneNumbers.IsValid(myPhone)));
     }
 
@@ -128,6 +132,12 @@ public static class ChatEndpoints
         if (!Enum.IsDefined(request.Reason))
         {
             return Problems.Validation("reason", "Pick a valid reason.");
+        }
+
+        // Only a chat the other person actually wrote in can be reported, so admins never get empty reports.
+        if (!await chat.PartnerHasWrittenAsync(thread, ct))
+        {
+            return Problems.Validation("partner", "There is nothing to report: this person has not written to you.");
         }
 
         db.ChatReports.Add(new ChatReport

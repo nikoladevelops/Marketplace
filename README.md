@@ -172,6 +172,11 @@ The tests (`api/tests/Marketplace.Api.IntegrationTests`) start the real API in m
 - **Brute force**: accounts lock for 5 minutes after 5 failed logins. Login, register, uploads, AI and messages are rate limited per user or IP address.
 - **Uploads**: the API checks the actual file bytes, not the file name or the declared type. Only JPEG, PNG and WebP up to 5 MB are accepted. Stored names are random, and files are served with `nosniff` and a sandboxing CSP.
 - **Authorization** is enforced by the API (ad owner or admin, chat participant, admin-only routes). The web app's route guards only make the UI friendlier.
-- **AI output** is treated as untrusted text: strict JSON, the category must be an existing one, links, emails and markup are removed, and the length is capped.
+- **Admins** cannot suspend, delete or change the roles of themselves or other admins, so one stolen admin account cannot lock the others out. Demoting an admin is a server command (`user:remove-role`).
+- **Chat abuse**: an ad's owner can only reply, never write first, so nobody can spam strangers. Messages are only sent over REST, so the rate limit always applies. Only a chat where the other person actually wrote can be reported.
+- **SQL injection**: every query goes through EF Core, which sends user input as parameters. There is no hand-written SQL. Search terms are escaped for `LIKE`, so `%` and `_` are plain characters.
+- **XSS**: React escapes all text, and the app never renders raw HTML.
+- **Prompt injection**: the AI model only gets the photos (no user text, no tools, no data). It is told to ignore instructions written in a photo.
+- **AI output** is treated as untrusted text: strict JSON, the category must be an existing one, links, emails and markup are removed, and the length is capped. The result only fills in the form, and the user reviews it before saving.
 - **Contact privacy**: phone and email are hidden unless the owner opts in. Visitors who are not signed in only see a masked version.
 - **Login redirects** only go to paths on this site, which prevents open redirects.

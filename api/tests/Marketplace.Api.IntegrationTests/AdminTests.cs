@@ -45,6 +45,8 @@ public sealed class AdminTests(ApiFactory factory) : IClassFixture<ApiFactory>
         login.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
+    // One compromised admin account must not be able to lock the other admins out
+    // (for example by demoting them first and banning them afterwards).
     [Fact]
     public async Task Admins_cannot_ban_delete_or_demote_themselves_or_other_admins()
     {
@@ -55,6 +57,12 @@ public sealed class AdminTests(ApiFactory factory) : IClassFixture<ApiFactory>
         (await admin.Client.PostAsJsonAsync($"/api/admin/users/{otherAdmin.Id}/ban", new { })).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         (await admin.Client.DeleteAsync($"/api/admin/users/{otherAdmin.Id}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         (await admin.Client.DeleteAsync($"/api/admin/users/{admin.Id}/roles/Admin")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await admin.Client.DeleteAsync($"/api/admin/users/{otherAdmin.Id}/roles/Admin")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await admin.Client.PutAsync($"/api/admin/users/{otherAdmin.Id}/roles/Premium", null)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+        // The other admin is untouched and still signed in.
+        var me = await (await otherAdmin.Client.GetAsync("/api/auth/me")).ReadAsync<MeDto>();
+        me.Roles.ShouldContain(Roles.Admin);
     }
 
     [Fact]
