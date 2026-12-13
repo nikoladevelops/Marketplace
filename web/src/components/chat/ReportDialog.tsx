@@ -1,19 +1,10 @@
 import { useState, type FormEvent } from 'react';
+import { limits } from '@/lib/limits';
+import { useTranslation } from 'react-i18next';
 import { errorMessage } from '@/api/fetcher';
 import { useReportThread } from '@/api/generated/endpoints/chat/chat';
 import { ReportReason } from '@/api/generated/model';
 import { Button, ErrorBox, Field, Modal, Select, Textarea } from '@/components/ui';
-
-export const reportReasonLabels: Record<ReportReason, string> = {
-  Spam: 'Spam',
-  Harassment: 'Harassment',
-  Scam: 'Scam or fraud',
-  InappropriateContent: 'Inappropriate content',
-  Other: 'Other',
-};
-
-const minLength = 20;
-const maxLength = 500;
 
 export function ReportDialog({
   open,
@@ -28,6 +19,7 @@ export function ReportDialog({
   partner: string;
   onReported: () => void;
 }) {
+  const { t } = useTranslation();
   const report = useReportThread();
   const [reason, setReason] = useState<ReportReason>('Scam');
   const [description, setDescription] = useState('');
@@ -41,42 +33,40 @@ export function ReportDialog({
   }
 
   return (
-    <Modal open={open} onClose={onClose} title={`Report your chat with ${partner}`}>
+    <Modal open={open} onClose={onClose} title={t('report.title', { name: partner })}>
       <form onSubmit={(e) => void submit(e).catch(() => undefined)} className="space-y-4">
-        <Field label="Reason">
+        <Field label={t('report.reason')}>
           <Select value={reason} onChange={(e) => setReason(e.target.value as ReportReason)}>
             {Object.values(ReportReason).map((r) => (
               <option key={r} value={r}>
-                {reportReasonLabels[r]}
+                {t(`reportReasons.${r}`)}
               </option>
             ))}
           </Select>
         </Field>
         <Field
-          label="What happened?"
-          hint={`${description.length}/${maxLength} (at least ${minLength} characters)`}
+          label={t('report.whatHappened')}
+          hint={t('report.hint', { length: description.length, ...limits.report })}
         >
           <Textarea
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            maxLength={maxLength}
+            maxLength={limits.report.max}
           />
         </Field>
-        <p className="text-xs text-muted">
-          An administrator will be able to read this conversation to review your report.
-        </p>
+        <p className="text-xs text-muted">{t('report.adminNotice')}</p>
         {report.error && <ErrorBox>{errorMessage(report.error)}</ErrorBox>}
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>
-            Cancel
+            {t('common.cancel')}
           </Button>
           <Button
             type="submit"
             variant="danger"
             loading={report.isPending}
-            disabled={description.trim().length < minLength}
+            disabled={description.trim().length < limits.report.min}
           >
-            Send report
+            {t('report.send')}
           </Button>
         </div>
       </form>

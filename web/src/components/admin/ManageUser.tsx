@@ -1,5 +1,7 @@
 import { useNavigate } from '@tanstack/react-router';
+import { limits } from '@/lib/limits';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { errorMessage } from '@/api/fetcher';
 import {
   useAdminAddRole,
@@ -17,6 +19,7 @@ import { formatDate, timeAgo } from '@/lib/format';
 
 // Roles, suspension, history and deletion of one user (shown in a dialog).
 export function ManageUser({ user, onDone }: { user: AdminUserResponse; onDone: () => void }) {
+  const { t } = useTranslation();
   const { user: me } = useCurrentUser();
   const refresh = useRefreshAdmin();
   const history = useAdminGetBanHistory(user.id);
@@ -53,17 +56,13 @@ export function ManageUser({ user, onDone }: { user: AdminUserResponse; onDone: 
   return (
     <div className="space-y-5">
       {(isSelf || isAdmin) && (
-        <Notice>
-          {isSelf
-            ? 'This is your own account: you cannot change your roles, suspend or delete yourself.'
-            : 'Administrators cannot change other administrators. Roles of an admin are changed on the server (dotnet run -- user:remove-role).'}
-        </Notice>
+        <Notice>{isSelf ? t('admin.ownAccount') : t('admin.otherAdmin')}</Notice>
       )}
 
       <section className="space-y-2">
-        <h3 className="text-sm font-semibold">Roles</h3>
+        <h3 className="text-sm font-semibold">{t('admin.rolesTitle')}</h3>
         <div className="flex flex-wrap gap-2">
-          {['Premium', 'Admin'].map((role) => (
+          {(['Premium', 'Admin'] as const).map((role) => (
             <Button
               key={role}
               size="sm"
@@ -75,22 +74,24 @@ export function ManageUser({ user, onDone }: { user: AdminUserResponse; onDone: 
               }
               onClick={() => toggleRole(role)}
             >
-              {user.roles.includes(role) ? `✓ ${role}` : `Make ${role}`}
+              {user.roles.includes(role)
+                ? `✓ ${t(`roles.${role}`)}`
+                : t('admin.makeRole', { role: t(`roles.${role}`) })}
             </Button>
           ))}
         </div>
-        <p className="text-xs text-muted">
-          Changing roles signs the user out of every device so the new permissions apply at once.
-        </p>
+        <p className="text-xs text-muted">{t('admin.rolesHint')}</p>
       </section>
 
       {canModerate && (
         <section className="space-y-2">
-          <h3 className="text-sm font-semibold">Suspension</h3>
+          <h3 className="text-sm font-semibold">{t('admin.suspension')}</h3>
           {banned ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-red-50 p-3 text-sm">
               <span>
-                Suspended {user.bannedAtUtc && timeAgo(user.bannedAtUtc)}
+                {t('admin.suspendedSince', {
+                  time: user.bannedAtUtc ? timeAgo(user.bannedAtUtc) : '',
+                })}
                 {user.banReason && <>: “{user.banReason}”</>}
               </span>
               <Button
@@ -99,16 +100,16 @@ export function ManageUser({ user, onDone }: { user: AdminUserResponse; onDone: 
                 loading={unban.isPending}
                 onClick={() => run(() => unban.mutateAsync({ userId: user.id }))}
               >
-                Lift suspension
+                {t('admin.liftSuspension')}
               </Button>
             </div>
           ) : (
             <div className="space-y-2">
               <Textarea
                 className="min-h-16"
-                placeholder="Reason (shown in the history)"
+                placeholder={t('admin.reasonPlaceholder')}
                 value={reason}
-                maxLength={500}
+                maxLength={limits.adminReason}
                 onChange={(e) => setReason(e.target.value)}
               />
               <Button
@@ -121,11 +122,9 @@ export function ManageUser({ user, onDone }: { user: AdminUserResponse; onDone: 
                   ).then(() => setReason(''))
                 }
               >
-                Suspend user
+                {t('admin.suspend')}
               </Button>
-              <p className="text-xs text-muted">
-                Suspended users are signed out immediately and their ads are hidden.
-              </p>
+              <p className="text-xs text-muted">{t('admin.suspendHint')}</p>
             </div>
           )}
         </section>
@@ -142,28 +141,31 @@ export function ManageUser({ user, onDone }: { user: AdminUserResponse; onDone: 
             });
           }}
         >
-          View {user.reportCount} report{user.reportCount === 1 ? '' : 's'} about {user.userName}
+          {t('admin.viewReports', { count: user.reportCount, name: user.userName })}
         </Button>
       )}
 
       {history.data && history.data.length > 0 && (
         <section className="space-y-2">
-          <h3 className="text-sm font-semibold">History</h3>
+          <h3 className="text-sm font-semibold">{t('admin.history')}</h3>
           <ul className="max-h-40 space-y-1 overflow-y-auto text-sm">
             {history.data.map((h, i) => (
-              <li key={i} className="flex justify-between gap-3 rounded bg-slate-50 px-3 py-1.5">
+              <li
+                key={i}
+                className="flex flex-wrap justify-between gap-x-3 rounded bg-slate-50 px-3 py-1.5"
+              >
                 <span>
                   <span
                     className={
                       h.action === 'Ban' ? 'font-medium text-red-700' : 'font-medium text-brand-700'
                     }
                   >
-                    {h.action === 'Ban' ? 'Suspended' : 'Restored'}
+                    {h.action === 'Ban' ? t('common.suspended') : t('admin.restored')}
                   </span>
                   {h.reason && <span className="text-muted"> · {h.reason}</span>}
                 </span>
                 <span className="shrink-0 text-xs text-muted">
-                  {h.adminUserName ?? 'deleted admin'} · {formatDate(h.performedAtUtc)}
+                  {h.adminUserName ?? t('admin.deletedAdmin')} · {formatDate(h.performedAtUtc)}
                 </span>
               </li>
             ))}
@@ -176,7 +178,7 @@ export function ManageUser({ user, onDone }: { user: AdminUserResponse; onDone: 
           {confirmDelete ? (
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <span className="text-red-700">
-                Delete {user.userName}, all ads, photos and chats?
+                {t('admin.deleteConfirm', { name: user.userName })}
               </span>
               <Button
                 size="sm"
@@ -184,10 +186,10 @@ export function ManageUser({ user, onDone }: { user: AdminUserResponse; onDone: 
                 loading={remove.isPending}
                 onClick={() => run(() => remove.mutateAsync({ userId: user.id })).then(onDone)}
               >
-                Yes, delete
+                {t('admin.yesDelete')}
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(false)}>
-                Cancel
+                {t('common.cancel')}
               </Button>
             </div>
           ) : (
@@ -197,7 +199,7 @@ export function ManageUser({ user, onDone }: { user: AdminUserResponse; onDone: 
               className="text-red-600"
               onClick={() => setConfirmDelete(true)}
             >
-              Delete account…
+              {t('admin.deleteAccount')}
             </Button>
           )}
         </section>

@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { twMerge } from 'tailwind-merge';
 import {
   useEffect,
@@ -43,7 +44,7 @@ export function Button({
       disabled={disabled || loading}
       className={cn(
         'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500',
-        size === 'sm' ? 'px-3 py-1.5 text-sm' : 'px-4 py-2 text-sm',
+        size === 'sm' ? 'px-3 py-1.5 text-sm' : 'px-4 py-2.5 text-sm sm:py-2',
         variants[variant],
         className,
       )}
@@ -54,8 +55,9 @@ export function Button({
   );
 }
 
+// text-base on phones: iOS Safari zooms into the page when an input smaller than 16px gets focus.
 const fieldClass =
-  'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:bg-slate-50';
+  'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm shadow-sm placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:bg-slate-50';
 
 export const Input = ({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) => (
   <input {...props} className={cn(fieldClass, className)} />
@@ -170,6 +172,7 @@ export function Modal({
   title: string;
   children: ReactNode;
 }) {
+  const { t } = useTranslation();
   const ref = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -184,15 +187,15 @@ export function Modal({
       ref={ref}
       onClose={onClose}
       onClick={(e) => e.target === ref.current && onClose()}
-      className="m-auto w-[min(36rem,calc(100vw-2rem))] rounded-2xl p-0 shadow-xl backdrop:bg-slate-900/40"
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[min(36rem,calc(100vw-2rem))] rounded-2xl p-0 shadow-xl backdrop:bg-slate-900/40"
     >
-      <div className="p-6">
+      <div className="p-5 sm:p-6">
         <div className="mb-4 flex items-start justify-between gap-4">
           <h2 className="text-lg font-semibold">{title}</h2>
           <button
             onClick={onClose}
             className="rounded-md p-1 text-muted hover:bg-slate-100"
-            aria-label="Close"
+            aria-label={t('common.close')}
           >
             ✕
           </button>
@@ -280,5 +283,35 @@ export function Dropdown({
         </div>
       )}
     </div>
+  );
+}
+
+// The round ‹ › buttons on the sides of a photo. Pressing one must not start a drag or swipe on the
+// photo underneath (see Lightbox), hence the stopped pointer events.
+export function ArrowButton({
+  side,
+  label,
+  onClick,
+  className,
+}: {
+  side: 'left' | 'right';
+  label: string;
+  onClick: () => void;
+  className?: string;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      onPointerDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      aria-label={label}
+      className={cn(
+        'absolute top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/85 text-xl shadow hover:bg-white',
+        side === 'left' ? 'left-3' : 'right-3',
+        className,
+      )}
+    >
+      {side === 'left' ? '‹' : '›'}
+    </button>
   );
 }

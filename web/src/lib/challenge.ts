@@ -1,5 +1,6 @@
 import { getChallenge } from '@/api/generated/endpoints/auth/auth';
 import type { ChallengeResponse, ProofOfWork } from '@/api/generated/model';
+import { i18n } from '@/i18n';
 
 // The API asks for a small proof of work before registering, and before logging in after a few
 // wrong passwords (see Challenges.cs). The browser finds the number n for which
@@ -25,7 +26,7 @@ export async function solve(challenge: ChallengeResponse): Promise<ProofOfWork> 
     if (found >= 0) return { token: challenge.token, number: start + found };
   }
 
-  throw new Error('The security check could not be completed. Please reload the page.');
+  throw new Error(i18n.t('common.securityCheckFailed'));
 }
 
 export async function solveChallenge(): Promise<ProofOfWork> {

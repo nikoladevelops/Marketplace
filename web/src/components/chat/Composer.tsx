@@ -1,15 +1,18 @@
 import { useQueryClient } from '@tanstack/react-query';
+import { limits } from '@/lib/limits';
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { errorMessage } from '@/api/fetcher';
 import { useSendMessage } from '@/api/generated/endpoints/chat/chat';
 import { Button, ErrorBox, Textarea } from '@/components/ui';
 import { useCurrentUser } from '@/lib/auth';
 import { addMessageToThread } from '@/lib/chat';
 
-const maxLength = 1000;
-
-// Message box. Enter sends, Shift+Enter starts a new line.
+// Message box. With a keyboard Enter sends and Shift+Enter starts a new line; on touch screens
+// Enter is a new line and the Send button sends (there is no Shift key to press).
+const touchScreen = () => window.matchMedia('(pointer: coarse)').matches;
 export function Composer({ adId, partner }: { adId: number; partner: string }) {
+  const { t } = useTranslation();
   const { user } = useCurrentUser();
   const queryClient = useQueryClient();
   const send = useSendMessage();
@@ -31,7 +34,7 @@ export function Composer({ adId, partner }: { adId: number; partner: string }) {
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !touchScreen()) {
       e.preventDefault();
       void submit();
     }
@@ -45,13 +48,13 @@ export function Composer({ adId, partner }: { adId: number; partner: string }) {
           value={body}
           onChange={(e) => setBody(e.target.value)}
           onKeyDown={onKeyDown}
-          maxLength={maxLength}
-          placeholder="Write a message… (Enter to send, Shift+Enter for a new line)"
+          maxLength={limits.chatMessage}
+          placeholder={t(touchScreen() ? 'chat.placeholder' : 'chat.placeholderDesktop')}
           className="min-h-12 flex-1 resize-none"
           rows={2}
         />
         <Button type="submit" loading={send.isPending} disabled={!body.trim()}>
-          Send
+          {t('chat.send')}
         </Button>
       </div>
     </form>

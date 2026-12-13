@@ -1,5 +1,7 @@
+import { currentLanguage, i18n } from '@/i18n';
+
 // Every generated API call goes through this function (see orval.config.ts).
-// It sends the session cookie, parses JSON, and turns error responses into ApiError.
+// It sends the session cookie and the chosen language, parses JSON, and turns error responses into ApiError.
 
 export type ProblemDetails = {
   status?: number;
@@ -14,7 +16,7 @@ export class ApiError extends Error {
   readonly problem: ProblemDetails;
 
   constructor(status: number, problem: ProblemDetails) {
-    super(problem.detail ?? problem.title ?? `Request failed (${status})`);
+    super(problem.detail ?? problem.title ?? i18n.t('common.requestFailed', { status }));
     this.status = status;
     this.problem = problem;
   }
@@ -36,7 +38,10 @@ export class ApiError extends Error {
 }
 
 export async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(url, { ...options, credentials: 'same-origin' });
+  const headers = new Headers(options.headers);
+  // The API answers in this language: error messages, chat notices and AI listings.
+  headers.set('Accept-Language', currentLanguage());
+  const response = await fetch(url, { ...options, headers, credentials: 'same-origin' });
 
   if (!response.ok) {
     let problem: ProblemDetails = { status: response.status };
@@ -46,7 +51,7 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
       // Not JSON (e.g. a proxy error page); keep the status only.
     }
     if (response.status === 429 && !problem.detail) {
-      problem.detail = 'Too many requests. Please wait a moment and try again.';
+      problem.detail = i18n.t('common.tooManyRequests');
     }
     throw new ApiError(response.status, problem);
   }
@@ -64,5 +69,5 @@ export function errorMessage(error: unknown): string {
     const firstField = Object.values(error.fieldErrors)[0];
     return firstField ?? error.message;
   }
-  return error instanceof Error ? error.message : 'Something went wrong.';
+  return error instanceof Error ? error.message : i18n.t('common.somethingWentWrong');
 }

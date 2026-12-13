@@ -1,7 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query';
+import { formErrors } from '@/lib/forms';
+import { limits } from '@/lib/limits';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useEffect, useState, type FormEvent } from 'react';
-import { ApiError, errorMessage } from '@/api/fetcher';
+import { useTranslation } from 'react-i18next';
+import { errorMessage } from '@/api/fetcher';
 import { useLogoutEverywhere } from '@/api/generated/endpoints/auth/auth';
 import {
   getGetMyProfileQueryKey,
@@ -31,13 +34,14 @@ export const Route = createFileRoute('/settings')({
 });
 
 function Settings() {
+  const { t } = useTranslation();
   const profile = useGetMyProfile();
   if (profile.isPending) return <PageSpinner />;
-  if (!profile.data) return <ErrorBox>Could not load your profile.</ErrorBox>;
+  if (!profile.data) return <ErrorBox>{t('settings.loadFailed')}</ErrorBox>;
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
-      <h1 className="text-2xl font-semibold">Settings</h1>
+      <h1 className="text-2xl font-semibold">{t('settings.title')}</h1>
       <AvatarCard userName={profile.data.userName} avatarUrl={profile.data.avatarUrl} />
       <ProfileCard profile={profile.data} />
       <PasswordCard />
@@ -47,6 +51,7 @@ function Settings() {
 }
 
 function AvatarCard({ userName, avatarUrl }: { userName: string; avatarUrl?: string | null }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const upload = useUploadAvatar();
   const remove = useDeleteAvatar();
@@ -57,13 +62,13 @@ function AvatarCard({ userName, avatarUrl }: { userName: string; avatarUrl?: str
     ]);
 
   return (
-    <Card className="flex items-center gap-6">
+    <Card className="flex items-center gap-4 sm:gap-6">
       <Avatar url={avatarUrl} name={userName} size={80} />
       <div className="space-y-2">
-        <h2 className="font-semibold">Profile picture</h2>
-        <div className="flex gap-2">
+        <h2 className="font-semibold">{t('settings.picture')}</h2>
+        <div className="flex flex-wrap gap-2">
           <label className="inline-flex cursor-pointer items-center rounded-lg bg-white px-3 py-1.5 text-sm font-medium shadow-sm ring-1 ring-slate-200 hover:bg-slate-50">
-            {upload.isPending ? 'Uploading…' : 'Upload new'}
+            {upload.isPending ? t('settings.uploading') : t('settings.upload')}
             <input
               type="file"
               accept="image/jpeg,image/png,image/webp"
@@ -83,7 +88,7 @@ function AvatarCard({ userName, avatarUrl }: { userName: string; avatarUrl?: str
               size="sm"
               onClick={async () => (await remove.mutateAsync(), await refresh())}
             >
-              Remove
+              {t('common.remove')}
             </Button>
           )}
         </div>
@@ -104,6 +109,7 @@ function ProfileCard({
     email: string;
   };
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const update = useUpdateMyProfile();
   const [form, setForm] = useState({
@@ -126,26 +132,30 @@ function ProfileCard({
       queryClient.setQueryData(getGetMyProfileQueryKey(), updated);
       setSaved(true);
     } catch (err) {
-      setErrors(err instanceof ApiError ? err.fieldErrors : { description: errorMessage(err) });
+      setErrors(formErrors(err, 'description'));
     }
   }
 
   return (
     <Card>
       <form onSubmit={submit} className="space-y-4">
-        <h2 className="font-semibold">About you</h2>
+        <h2 className="font-semibold">{t('settings.about')}</h2>
         <Field
-          label="Description"
+          label={t('settings.description')}
           error={errors.description}
-          hint={`${form.description.length}/250`}
+          hint={`${form.description.length}/${limits.profileDescription}`}
         >
           <Textarea
             value={form.description}
-            maxLength={250}
+            maxLength={limits.profileDescription}
             onChange={(e) => setForm({ ...form, description: e.target.value })}
           />
         </Field>
-        <Field label="Phone number" error={errors.phoneNumber} hint="8–15 digits, no spaces.">
+        <Field
+          label={t('settings.phone')}
+          error={errors.phoneNumber}
+          hint={t('settings.phoneHint')}
+        >
           <Input
             inputMode="tel"
             value={form.phoneNumber}
@@ -153,33 +163,33 @@ function ProfileCard({
           />
         </Field>
         <div className="space-y-2 rounded-lg bg-slate-50 p-4 text-sm">
-          <p className="font-medium">Who can see your contact details</p>
-          <label className="flex items-center gap-2">
+          <p className="font-medium">{t('settings.whoSees')}</p>
+          <label className="flex items-start gap-2">
             <input
               type="checkbox"
-              className="accent-brand-600"
+              className="mt-1 accent-brand-600"
               checked={form.showPhone}
               onChange={(e) => setForm({ ...form, showPhone: e.target.checked })}
             />
-            Show my phone number on my ads and profile
+            {t('settings.showPhone')}
           </label>
-          <label className="flex items-center gap-2">
+          <label className="flex items-start gap-2">
             <input
               type="checkbox"
-              className="accent-brand-600"
+              className="mt-1 accent-brand-600"
               checked={form.showEmail}
               onChange={(e) => setForm({ ...form, showEmail: e.target.checked })}
             />
-            Show my email ({profile.email})
+            <span className="min-w-0 break-words">
+              {t('settings.showEmail', { email: profile.email })}
+            </span>
           </label>
-          <p className="text-xs text-muted">
-            Visitors who are not signed in only see a masked version (•••••123).
-          </p>
+          <p className="text-xs text-muted">{t('settings.maskedHint')}</p>
         </div>
-        {saved && <Notice>Saved.</Notice>}
+        {saved && <Notice>{t('common.saved')}</Notice>}
         <div className="flex justify-end">
           <Button type="submit" loading={update.isPending}>
-            Save profile
+            {t('settings.saveProfile')}
           </Button>
         </div>
       </form>
@@ -188,6 +198,7 @@ function ProfileCard({
 }
 
 function PasswordCard() {
+  const { t } = useTranslation();
   const change = useChangePassword();
   const [form, setForm] = useState({ currentPassword: '', newPassword: '' });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -203,15 +214,15 @@ function PasswordCard() {
       setForm({ currentPassword: '', newPassword: '' });
       setDone(true);
     } catch (err) {
-      setErrors(err instanceof ApiError ? err.fieldErrors : { newPassword: errorMessage(err) });
+      setErrors(formErrors(err, 'newPassword'));
     }
   }
 
   return (
     <Card>
       <form onSubmit={submit} className="space-y-4">
-        <h2 className="font-semibold">Change password</h2>
-        <Field label="Current password" error={errors.currentPassword}>
+        <h2 className="font-semibold">{t('settings.passwordTitle')}</h2>
+        <Field label={t('settings.currentPassword')} error={errors.currentPassword}>
           <Input
             type="password"
             autoComplete="current-password"
@@ -219,7 +230,7 @@ function PasswordCard() {
             onChange={(e) => setForm({ ...form, currentPassword: e.target.value })}
           />
         </Field>
-        <Field label="New password" error={errors.newPassword}>
+        <Field label={t('settings.newPassword')} error={errors.newPassword}>
           <Input
             type="password"
             autoComplete="new-password"
@@ -227,14 +238,14 @@ function PasswordCard() {
             onChange={(e) => setForm({ ...form, newPassword: e.target.value })}
           />
         </Field>
-        {done && <Notice>Password changed. Other devices were signed out.</Notice>}
+        {done && <Notice>{t('settings.passwordChanged')}</Notice>}
         <div className="flex justify-end">
           <Button
             type="submit"
             loading={change.isPending}
             disabled={!form.currentPassword || !form.newPassword}
           >
-            Change password
+            {t('settings.changePassword')}
           </Button>
         </div>
       </form>
@@ -243,6 +254,7 @@ function PasswordCard() {
 }
 
 function SessionsCard() {
+  const { t } = useTranslation();
   const logoutEverywhere = useLogoutEverywhere();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -250,10 +262,8 @@ function SessionsCard() {
   return (
     <Card className="flex flex-wrap items-center justify-between gap-4">
       <div>
-        <h2 className="font-semibold">Sign out everywhere</h2>
-        <p className="text-sm text-muted">
-          Ends every session on every device, including this one.
-        </p>
+        <h2 className="font-semibold">{t('settings.everywhereTitle')}</h2>
+        <p className="text-sm text-muted">{t('settings.everywhereText')}</p>
       </div>
       <Button
         variant="danger"
@@ -264,7 +274,7 @@ function SessionsCard() {
           await navigate({ to: '/login', search: { redirect: undefined } });
         }}
       >
-        Sign out everywhere
+        {t('settings.everywhere')}
       </Button>
     </Card>
   );

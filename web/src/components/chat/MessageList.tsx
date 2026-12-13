@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { getThread, markThreadRead } from '@/api/generated/endpoints/chat/chat';
 import type { ChatMessageResponse, ThreadResponse } from '@/api/generated/model';
 import { Button, Card, cn } from '@/components/ui';
@@ -17,6 +18,7 @@ export function MessageList({
   partner: string;
   thread: ThreadResponse;
 }) {
+  const { t } = useTranslation();
   const { user } = useCurrentUser();
   const [older, setOlder] = useState<OlderMessages | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -43,19 +45,17 @@ export function MessageList({
   }
 
   return (
-    <Card className="flex-1 space-y-2 overflow-y-auto">
+    <Card className="flex-1 space-y-2 overflow-y-auto px-3 sm:px-5">
       {hasOlder && (
         <div className="text-center">
           <Button variant="ghost" size="sm" onClick={loadOlder}>
-            Load older messages
+            {t('chat.loadOlder')}
           </Button>
         </div>
       )}
 
       {messages.length === 0 && (
-        <p className="py-10 text-center text-sm text-muted">
-          Say hello! Ask about the condition, price or pick-up.
-        </p>
+        <p className="py-10 text-center text-sm text-muted">{t('chat.sayHello')}</p>
       )}
 
       {messages.map((m) => (
@@ -81,12 +81,13 @@ function MessageBubble({
   mine: boolean;
   showStatus: boolean;
 }) {
+  const { t } = useTranslation();
   return (
     <div className={cn('flex flex-col', mine ? 'items-end' : 'items-start')}>
       {/* React escapes the text: a message containing HTML is shown as text, never run. */}
       <div
         className={cn(
-          'max-w-[80%] rounded-2xl px-4 py-2 text-sm whitespace-pre-wrap break-words',
+          'max-w-[85%] rounded-2xl px-4 py-2 text-[15px] whitespace-pre-wrap break-words sm:max-w-[75%] sm:text-sm',
           mine ? 'rounded-br-sm bg-brand-600 text-white' : 'rounded-bl-sm bg-slate-100',
         )}
       >
@@ -94,7 +95,7 @@ function MessageBubble({
       </div>
       <span className="mt-0.5 px-1 text-[11px] text-muted">
         {formatTime(message.sentAtUtc)}
-        {showStatus && (message.readAtUtc ? ' · Seen' : ' · Sent')}
+        {showStatus && ` · ${message.readAtUtc ? t('chat.seen') : t('chat.sent')}`}
       </span>
     </div>
   );

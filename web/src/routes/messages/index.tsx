@@ -1,5 +1,6 @@
 import { Link, createFileRoute } from '@tanstack/react-router';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useGetConversations } from '@/api/generated/endpoints/chat/chat';
 import { Pagination } from '@/components/Pagination';
 import { Avatar, Card, EmptyState, PageSpinner, cn } from '@/components/ui';
@@ -12,6 +13,7 @@ export const Route = createFileRoute('/messages/')({
 });
 
 function Inbox() {
+  const { t } = useTranslation();
   const [page, setPage] = useState(1);
   const conversations = useGetConversations({ page, pageSize: 20 });
 
@@ -19,11 +21,9 @@ function Inbox() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
-      <h1 className="text-2xl font-semibold">Messages</h1>
+      <h1 className="text-2xl font-semibold">{t('inbox.title')}</h1>
       {conversations.data?.totalCount === 0 ? (
-        <EmptyState title="No conversations yet">
-          Open an ad and press “Message seller” to start one.
-        </EmptyState>
+        <EmptyState title={t('inbox.empty')}>{t('inbox.emptyHint')}</EmptyState>
       ) : (
         <Card className="divide-y divide-slate-100 p-0">
           {conversations.data?.items.map((c) => (
@@ -32,11 +32,11 @@ function Inbox() {
               to="/messages/$adId/$partner"
               params={{ adId: String(c.adId), partner: c.partnerUserName }}
               className={cn(
-                'flex items-center gap-4 px-5 py-4 hover:bg-slate-50',
+                'flex items-center gap-3 px-4 py-3 hover:bg-slate-50 sm:gap-4 sm:px-5 sm:py-4',
                 c.unreadCount > 0 && 'bg-brand-50/50',
               )}
             >
-              <div className="relative">
+              <div className="relative shrink-0">
                 {c.adImageUrl ? (
                   <img src={c.adImageUrl} alt="" className="size-14 rounded-lg object-cover" />
                 ) : (
@@ -58,7 +58,7 @@ function Inbox() {
                     c.unreadCount > 0 ? 'font-semibold text-ink' : 'text-muted',
                   )}
                 >
-                  {c.lastMessageIsMine && 'You: '}
+                  {c.lastMessageIsMine && t('inbox.you')}
                   {c.lastMessage}
                 </p>
               </div>

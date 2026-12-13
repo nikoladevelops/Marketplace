@@ -1,9 +1,11 @@
 import { Link } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
 import type { AdSummary } from '@/api/generated/model';
 import { formatPrice, timeAgo } from '@/lib/format';
 import { Spinner } from './ui';
 
 export function AdCard({ ad }: { ad: AdSummary }) {
+  const { t } = useTranslation();
   return (
     <Link
       to="/ads/$adId"
@@ -20,14 +22,14 @@ export function AdCard({ ad }: { ad: AdSummary }) {
           />
         ) : (
           <div className="flex size-full items-center justify-center text-sm text-muted">
-            No photo
+            {t('common.noPhoto')}
           </div>
         )}
       </div>
       <div className="flex flex-1 flex-col gap-1 p-3">
-        <p className="text-lg font-semibold text-ink">{formatPrice(ad.price)}</p>
+        <p className="text-base font-semibold text-ink sm:text-lg">{formatPrice(ad.price)}</p>
         <h3 className="line-clamp-2 text-sm text-ink">{ad.title}</h3>
-        <p className="mt-auto pt-2 text-xs text-muted">
+        <p className="mt-auto truncate pt-2 text-xs text-muted">
           {ad.location} · {timeAgo(ad.createdAtUtc)}
         </p>
       </div>
@@ -44,7 +46,7 @@ export function AdGrid({ ads, loading }: { ads: AdSummary[] | undefined; loading
     );
   }
   return (
-    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4">
       {ads?.map((ad) => (
         <AdCard key={ad.id} ad={ad} />
       ))}
@@ -71,7 +73,7 @@ export function AdStrip({
       </div>
       <div className="-mx-1 flex snap-x gap-4 overflow-x-auto px-1 pb-2">
         {ads.map((ad) => (
-          <div key={ad.id} className="w-44 shrink-0 snap-start sm:w-52">
+          <div key={ad.id} className="w-40 shrink-0 snap-start sm:w-52">
             <AdCard ad={ad} />
           </div>
         ))}

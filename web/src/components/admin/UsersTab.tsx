@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAdminListUsers } from '@/api/generated/endpoints/admin/admin';
 import type { AdminUserResponse } from '@/api/generated/model';
 import { Pagination } from '@/components/Pagination';
@@ -20,6 +21,7 @@ import { ManageUser } from './ManageUser';
 type UserFilter = 'all' | 'reported' | 'banned';
 
 export function UsersTab() {
+  const { t } = useTranslation();
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [role, setRole] = useState('');
@@ -50,8 +52,8 @@ export function UsersTab() {
       <Card className="py-4">
         <form onSubmit={submit} className="flex flex-wrap items-center gap-3">
           <Input
-            className="max-w-xs"
-            placeholder="User name or email"
+            className="sm:max-w-xs"
+            placeholder={t('admin.searchPlaceholder')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -60,22 +62,24 @@ export function UsersTab() {
             value={role}
             onChange={(e) => (setRole(e.target.value), setPage(1))}
           >
-            <option value="">Any role</option>
-            <option>Seller</option>
-            <option>Premium</option>
-            <option>Admin</option>
+            <option value="">{t('admin.anyRole')}</option>
+            {(['Seller', 'Premium', 'Admin'] as const).map((r) => (
+              <option key={r} value={r}>
+                {t(`roles.${r}`)}
+              </option>
+            ))}
           </Select>
           <Select
             className="w-auto"
             value={filter}
             onChange={(e) => (setFilter(e.target.value as UserFilter), setPage(1))}
           >
-            <option value="all">Everyone</option>
-            <option value="reported">With pending reports</option>
-            <option value="banned">Suspended</option>
+            <option value="all">{t('admin.everyone')}</option>
+            <option value="reported">{t('admin.withReports')}</option>
+            <option value="banned">{t('common.suspended')}</option>
           </Select>
           <Button type="submit" variant="secondary">
-            Search
+            {t('common.search')}
           </Button>
         </form>
       </Card>
@@ -83,18 +87,18 @@ export function UsersTab() {
       {users.isPending ? (
         <PageSpinner />
       ) : users.data?.totalCount === 0 ? (
-        <EmptyState title="No users found" />
+        <EmptyState title={t('admin.noUsers')} />
       ) : (
         <Card className="overflow-x-auto p-0">
-          <table className="w-full text-left text-sm">
+          <table className="w-full min-w-[44rem] text-left text-sm">
             <thead className="border-b border-slate-200 bg-slate-50 text-xs text-muted uppercase">
               <tr>
-                <th className="px-4 py-3">User</th>
-                <th className="px-4 py-3">Roles</th>
-                <th className="px-4 py-3">Ads</th>
-                <th className="px-4 py-3">Reports</th>
-                <th className="px-4 py-3">Blocked by</th>
-                <th className="px-4 py-3">Joined</th>
+                <th className="px-4 py-3">{t('admin.columns.user')}</th>
+                <th className="px-4 py-3">{t('admin.columns.roles')}</th>
+                <th className="px-4 py-3">{t('admin.columns.ads')}</th>
+                <th className="px-4 py-3">{t('admin.columns.reports')}</th>
+                <th className="px-4 py-3">{t('admin.columns.blockedBy')}</th>
+                <th className="px-4 py-3">{t('admin.columns.joined')}</th>
                 <th className="px-4 py-3" />
               </tr>
             </thead>
@@ -113,10 +117,10 @@ export function UsersTab() {
                   </td>
                   <td className="space-x-1 px-4 py-3">
                     {u.roles.map((r) => (
-                      <Badge key={r}>{r}</Badge>
+                      <Badge key={r}>{t(`roles.${r}`, { defaultValue: r })}</Badge>
                     ))}
                     {u.status === 'Banned' && (
-                      <Badge className="bg-red-100 text-red-700">Suspended</Badge>
+                      <Badge className="bg-red-100 text-red-700">{t('common.suspended')}</Badge>
                     )}
                   </td>
                   <td className="px-4 py-3">{u.adCount}</td>
@@ -124,7 +128,7 @@ export function UsersTab() {
                     {u.reportCount}
                     {u.pendingReportCount > 0 && (
                       <span className="ml-1 text-xs font-semibold text-red-600">
-                        ({u.pendingReportCount} pending)
+                        {t('admin.pending', { count: u.pendingReportCount })}
                       </span>
                     )}
                   </td>
@@ -132,7 +136,7 @@ export function UsersTab() {
                   <td className="px-4 py-3 text-muted">{formatDate(u.createdAtUtc)}</td>
                   <td className="px-4 py-3 text-right">
                     <Button variant="secondary" size="sm" onClick={() => setSelected(u)}>
-                      Manage
+                      {t('admin.manage')}
                     </Button>
                   </td>
                 </tr>
@@ -148,7 +152,7 @@ export function UsersTab() {
       <Modal
         open={selected !== null}
         onClose={() => setSelected(null)}
-        title={`Manage ${selected?.userName ?? ''}`}
+        title={t('admin.manageTitle', { name: selected?.userName ?? '' })}
       >
         {selected && (
           <ManageUser

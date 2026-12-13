@@ -30,6 +30,22 @@ export default defineConfig({
       '/openapi': api,
     },
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        // Libraries change far less often than our code: in their own files they stay in the
+        // browser cache (Caddy marks /assets as immutable) when only the app is redeployed.
+        codeSplitting: {
+          groups: [
+            { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+            { name: 'tanstack', test: /node_modules[\\/]@tanstack[\\/]/ },
+            { name: 'i18n', test: /node_modules[\\/](i18next|react-i18next)[\\/]/ },
+            { name: 'signalr', test: /node_modules[\\/]@microsoft[\\/]signalr[\\/]/ },
+          ],
+        },
+      },
+    },
+  },
   test: {
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
   },

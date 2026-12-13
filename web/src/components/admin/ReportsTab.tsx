@@ -1,8 +1,8 @@
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { useAdminListReports } from '@/api/generated/endpoints/admin/admin';
 import type { ReportResponse, ReportStatus } from '@/api/generated/model';
-import { reportReasonLabels } from '@/components/chat/ReportDialog';
 import { Pagination } from '@/components/Pagination';
 import {
   Badge,
@@ -18,6 +18,7 @@ import { formatDate, timeAgo } from '@/lib/format';
 import { ReviewReport } from './ReviewReport';
 
 export function ReportsTab() {
+  const { t } = useTranslation();
   const { reportedUserId, reportedUserName } = useSearch({ from: '/admin' });
   const navigate = useNavigate({ from: '/admin' });
   // Looking at one user's reports: show all of them, not only pending ones.
@@ -32,22 +33,22 @@ export function ReportsTab() {
   return (
     <div className="space-y-4">
       <Card className="flex flex-wrap items-end gap-4 py-4">
-        <Field label="Status">
+        <Field label={t('admin.status')}>
           <Select
             className="w-auto"
             value={status}
             onChange={(e) => (setStatus(e.target.value as ReportStatus | ''), setPage(1))}
           >
-            <option value="Pending">Pending</option>
-            <option value="Resolved">Resolved</option>
-            <option value="">All</option>
+            <option value="Pending">{t('admin.statusPending')}</option>
+            <option value="Resolved">{t('admin.statusResolved')}</option>
+            <option value="">{t('admin.statusAll')}</option>
           </Select>
         </Field>
         {reportedUserId && (
           <span className="inline-flex items-center gap-2 rounded-full bg-brand-50 px-3 py-1.5 text-sm text-brand-800 ring-1 ring-brand-200">
-            Reports about {reportedUserName ?? 'one user'}
+            {t('admin.reportsAbout', { name: reportedUserName ?? t('admin.oneUser') })}
             <button
-              aria-label="Show reports about everyone"
+              aria-label={t('admin.showAllReports')}
               onClick={() => (setPage(1), void navigate({ search: { tab: 'reports' } }))}
               className="text-brand-700 hover:text-brand-900"
             >
@@ -60,7 +61,7 @@ export function ReportsTab() {
       {reports.isPending ? (
         <PageSpinner />
       ) : reports.data?.totalCount === 0 ? (
-        <EmptyState title="No reports here">Nothing to review. 🎉</EmptyState>
+        <EmptyState title={t('admin.noReports')}>{t('admin.noReportsHint')} 🎉</EmptyState>
       ) : (
         <div className="space-y-3">
           {reports.data?.items.map((r) => (
@@ -76,7 +77,7 @@ export function ReportsTab() {
         />
       )}
 
-      <Modal open={openId !== null} onClose={() => setOpenId(null)} title="Review report">
+      <Modal open={openId !== null} onClose={() => setOpenId(null)} title={t('admin.reviewTitle')}>
         {openId !== null && <ReviewReport id={openId} onDone={() => setOpenId(null)} />}
       </Modal>
     </div>
@@ -84,39 +85,45 @@ export function ReportsTab() {
 }
 
 function ReportRow({ report: r, onOpen }: { report: ReportResponse; onOpen: () => void }) {
+  const { t } = useTranslation();
   return (
     <Card className="flex flex-wrap items-start justify-between gap-4">
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge className="bg-amber-100 text-amber-800">{reportReasonLabels[r.reason]}</Badge>
+          <Badge className="bg-amber-100 text-amber-800">{t(`reportReasons.${r.reason}`)}</Badge>
           {r.status === 'Resolved' && (
             <Badge className={r.actionTaken === 'Banned' ? 'bg-red-100 text-red-700' : ''}>
-              {r.actionTaken === 'Banned' ? 'User suspended' : 'Dismissed'}
+              {r.actionTaken === 'Banned' ? t('admin.userSuspended') : t('admin.dismissed')}
             </Badge>
           )}
           <span className="text-xs text-muted">{timeAgo(r.createdAtUtc)}</span>
         </div>
         <p className="text-sm">
-          <span className="font-medium">{r.reporterUserName}</span> reported{' '}
-          <span className="font-medium">{r.reportedUserName}</span> about{' '}
-          <Link
-            to="/ads/$adId"
-            params={{ adId: String(r.adId) }}
-            className="text-brand-700 hover:underline"
-          >
-            {r.adTitle}
-          </Link>
+          <Trans
+            i18nKey="admin.reportLine"
+            values={{ reporter: r.reporterUserName, reported: r.reportedUserName, ad: r.adTitle }}
+            components={{
+              b: <span className="font-medium" />,
+              link: (
+                <Link
+                  to="/ads/$adId"
+                  params={{ adId: String(r.adId) }}
+                  className="text-brand-700 hover:underline"
+                />
+              ),
+            }}
+          />
         </p>
         <p className="line-clamp-2 text-sm text-muted">{r.description}</p>
         {r.reviewedByUserName && (
           <p className="text-xs text-muted">
-            Reviewed by {r.reviewedByUserName}
+            {t('admin.reviewedBy', { name: r.reviewedByUserName })}
             {r.reviewedAtUtc && ` · ${formatDate(r.reviewedAtUtc)}`}
           </p>
         )}
       </div>
       <Button variant="secondary" size="sm" onClick={onOpen}>
-        {r.status === 'Pending' ? 'Review' : 'View chat'}
+        {r.status === 'Pending' ? t('admin.review') : t('admin.viewChat')}
       </Button>
     </Card>
   );

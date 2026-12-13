@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
 import { getGetAdQueryKey, useGetAd, useUpdateAd } from '@/api/generated/endpoints/ads/ads';
 import { AdForm } from '@/components/AdForm';
 import { EmptyState, PageSpinner } from '@/components/ui';
@@ -11,6 +12,7 @@ export const Route = createFileRoute('/ads/$adId/edit')({
 });
 
 function EditAd() {
+  const { t } = useTranslation();
   const id = Number(Route.useParams().adId);
   const ad = useGetAd(id);
   const update = useUpdateAd();
@@ -18,15 +20,15 @@ function EditAd() {
   const queryClient = useQueryClient();
 
   if (ad.isPending) return <PageSpinner />;
-  if (!ad.data || !ad.data.canEdit) return <EmptyState title="You cannot edit this ad." />;
+  if (!ad.data || !ad.data.canEdit) return <EmptyState title={t('ad.cannotEdit')} />;
 
   const a = ad.data;
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <h1 className="text-2xl font-semibold">Edit ad</h1>
+      <h1 className="text-2xl font-semibold">{t('ad.editTitle')}</h1>
       <AdForm
-        submitLabel="Save changes"
+        submitLabel={t('ad.saveChanges')}
         initial={{
           title: a.title,
           description: a.description,

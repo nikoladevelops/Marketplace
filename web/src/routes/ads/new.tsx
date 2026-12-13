@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
 import { useCreateAd } from '@/api/generated/endpoints/ads/ads';
 import { AdForm, emptyAdForm } from '@/components/AdForm';
 import { Card } from '@/components/ui';
@@ -12,6 +13,7 @@ export const Route = createFileRoute('/ads/new')({
 });
 
 function NewAd() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const create = useCreateAd();
@@ -21,16 +23,14 @@ function NewAd() {
     return (
       <div className="mx-auto max-w-lg py-10">
         <Card className="space-y-2 text-center">
-          <h1 className="text-xl font-semibold">You reached your limit of {user.maxAds} ads</h1>
-          <p className="text-muted">
-            Delete an old ad or ask an administrator about Premium (40 ads).
-          </p>
+          <h1 className="text-xl font-semibold">{t('ad.limitTitle', { max: user.maxAds })}</h1>
+          <p className="text-muted">{t('ad.limitText')}</p>
           <Link
             to="/users/$userName"
             params={{ userName: user.userName }}
             className="inline-block pt-2 font-medium text-brand-700 hover:underline"
           >
-            Manage my ads
+            {t('ad.manageAds')}
           </Link>
         </Card>
       </div>
@@ -40,16 +40,16 @@ function NewAd() {
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold">Sell something</h1>
+        <h1 className="text-2xl font-semibold">{t('ad.newTitle')}</h1>
         {user && (
           <p className="text-sm text-muted">
-            You have {user.adCount} of {user.maxAds} ads.
+            {t('ad.usage', { count: user.adCount, max: user.maxAds })}
           </p>
         )}
       </div>
       <AdForm
         initial={emptyAdForm}
-        submitLabel="Publish ad"
+        submitLabel={t('ad.publish')}
         onSubmit={async (request) => {
           const ad = await create.mutateAsync({ data: request });
           await queryClient.invalidateQueries({ queryKey: currentUserQuery.queryKey });

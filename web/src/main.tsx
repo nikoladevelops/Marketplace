@@ -2,7 +2,9 @@ import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@ta
 import { RouterProvider, createRouter } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import '@fontsource-variable/inter';
 import { ApiError } from './api/fetcher';
+import { i18n } from './i18n';
 import { currentUserQuery } from './lib/auth';
 import { routeTree } from './routeTree.gen';
 import './styles.css';
@@ -31,6 +33,9 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+// The API answers in the chosen language (error texts, chat notices): reload what is on screen.
+i18n.on('languageChanged', () => void queryClient.invalidateQueries());
 
 const router = createRouter({
   routeTree,

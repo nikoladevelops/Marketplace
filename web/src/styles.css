@@ -13,10 +13,16 @@
   --color-surface: oklch(0.985 0.003 250);
   --color-ink: oklch(0.25 0.02 260);
   --color-muted: oklch(0.55 0.02 260);
-  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  /* Inter Variable is bundled (main.tsx) and covers Latin and Cyrillic. */
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
 }
 
 @layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
+  }
+
   button:not(:disabled),
   [role='button']:not(:disabled) {
     cursor: pointer;

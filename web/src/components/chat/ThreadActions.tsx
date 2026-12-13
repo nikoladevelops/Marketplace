@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { errorMessage } from '@/api/fetcher';
 import {
   getGetThreadQueryKey,
@@ -26,6 +27,7 @@ export function ThreadActions({
   thread: ThreadResponse;
   onNotice: (text: string) => void;
 }) {
+  const { t } = useTranslation();
   const { user } = useCurrentUser();
   const queryClient = useQueryClient();
   const block = useBlockUser();
@@ -47,20 +49,20 @@ export function ThreadActions({
   return (
     <>
       <Dropdown
-        label="More actions"
+        label={t('chat.moreActions')}
         trigger="⋯"
         triggerClassName="rounded-lg px-3 py-1.5 hover:bg-slate-100"
       >
         <button
           className={menuItemClass}
           disabled={!thread.canSharePhone}
-          title={thread.canSharePhone ? undefined : 'Add a phone number in Settings first'}
+          title={thread.canSharePhone ? undefined : t('chat.sharePhoneNeedsNumber')}
           onClick={run(async () => {
             const message = await sharePhone.mutateAsync({ adId, partnerUserName: partner });
             if (user) addMessageToThread(queryClient, message, user.userName);
           })}
         >
-          📞 Share my phone number
+          📞 {t('chat.sharePhone')}
         </button>
 
         {canBlock && thread.isBlockedByMe && (
@@ -68,7 +70,7 @@ export function ThreadActions({
             className={menuItemClass}
             onClick={run(() => unblock.mutateAsync({ userName: partner }))}
           >
-            Unblock {partner}
+            {t('chat.unblock', { name: partner })}
           </button>
         )}
         {canBlock && !thread.isBlockedByMe && (
@@ -76,7 +78,7 @@ export function ThreadActions({
             className={menuItemClass}
             onClick={run(() => block.mutateAsync({ userName: partner }))}
           >
-            🚫 Block {partner}
+            🚫 {t('chat.block', { name: partner })}
           </button>
         )}
 
@@ -86,7 +88,7 @@ export function ThreadActions({
             disabled={!thread.canReport}
             onClick={() => setReportOpen(true)}
           >
-            {thread.alreadyReported ? 'Reported' : '⚠️ Report this chat'}
+            {thread.alreadyReported ? t('chat.reported') : `⚠️ ${t('chat.report')}`}
           </button>
         )}
       </Dropdown>
@@ -98,7 +100,7 @@ export function ThreadActions({
         partner={partner}
         onReported={() => {
           void reloadThread();
-          onNotice('Report sent. An administrator will review this chat.');
+          onNotice(t('chat.reportSent'));
         }}
       />
     </>

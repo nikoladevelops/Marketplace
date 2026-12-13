@@ -1,4 +1,5 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
 import { ReportsTab } from '@/components/admin/ReportsTab';
 import { UsersTab } from '@/components/admin/UsersTab';
 import { cn } from '@/components/ui';
@@ -20,25 +21,26 @@ export const Route = createFileRoute('/admin')({
 });
 
 function AdminPage() {
+  const { t } = useTranslation();
   const { tab } = Route.useSearch();
   const navigate = useNavigate({ from: '/admin' });
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-2xl font-semibold">Admin panel</h1>
+        <h1 className="text-2xl font-semibold">{t('admin.title')}</h1>
         <div className="flex gap-1 rounded-xl bg-slate-100 p-1">
           <TabButton
             active={tab === 'users'}
             onClick={() => navigate({ search: { tab: 'users' } })}
           >
-            Users
+            {t('admin.users')}
           </TabButton>
           <TabButton
             active={tab === 'reports'}
             onClick={() => navigate({ search: { tab: 'reports' } })}
           >
-            Reports
+            {t('admin.reports')}
           </TabButton>
         </div>
       </div>

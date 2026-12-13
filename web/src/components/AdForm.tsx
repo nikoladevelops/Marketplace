@@ -1,13 +1,15 @@
 import { useState, type FormEvent } from 'react';
-import { ApiError, errorMessage } from '@/api/fetcher';
-import { useGetCategories } from '@/api/generated/endpoints/categories/categories';
+import { formErrors } from '@/lib/forms';
+import { limits } from '@/lib/limits';
+import { useTranslation } from 'react-i18next';
+import { errorMessage } from '@/api/fetcher';
 import { useGenerateListingDraft } from '@/api/generated/endpoints/ai/ai';
 import { useUploadImage } from '@/api/generated/endpoints/uploads/uploads';
 import type { AdWriteRequest } from '@/api/generated/model';
+import { useCategories } from '@/lib/categories';
 import { LocationPicker } from './Map';
 import { Button, Card, ErrorBox, Field, Input, Notice, Select, Spinner, Textarea, cn } from './ui';
 
-const MAX_IMAGES = 4;
 const MAX_BYTES = 5 * 1024 * 1024;
 
 // An uploaded picture. `file` is kept for new uploads so the AI can look at them.
@@ -44,6 +46,7 @@ export function AdForm({
   submitLabel: string;
   onSubmit: (request: AdWriteRequest) => Promise<void>;
 }) {
+  const { t } = useTranslation();
   const [values, setValues] = useState(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -51,7 +54,7 @@ export function AdForm({
   const [showMap, setShowMap] = useState(initial.coords !== null);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
 
-  const categories = useGetCategories();
+  const categories = useCategories();
   const upload = useUploadImage();
   const ai = useGenerateListingDraft();
 
@@ -61,9 +64,9 @@ export function AdForm({
   async function addFiles(files: FileList | null) {
     if (!files) return;
     setFormError(null);
-    for (const file of Array.from(files).slice(0, MAX_IMAGES - values.images.length)) {
+    for (const file of Array.from(files).slice(0, limits.adImages - values.images.length)) {
       if (file.size > MAX_BYTES) {
-        setFormError(`${file.name} is larger than 5 MB.`);
+        setFormError(t('adForm.tooLarge', { name: file.name }));
         continue;
       }
       try {
@@ -100,7 +103,7 @@ export function AdForm({
         description: draft.description || v.description,
         categoryId: draft.categoryId ? String(draft.categoryId) : v.categoryId,
       }));
-      setAiNotice('Suggestions filled in. Please check them before publishing.');
+      setAiNotice(t('adForm.aiFilled'));
     } catch (error) {
       setAiNotice(null);
       setFormError(errorMessage(error));
@@ -114,9 +117,9 @@ export function AdForm({
 
     const price = Number(values.price);
     const local: Record<string, string> = {};
-    if (values.images.length === 0) local.imageIds = 'Add at least one photo.';
-    if (!values.categoryId) local.categoryId = 'Select a category.';
-    if (!Number.isFinite(price) || price < 1) local.price = 'Enter a price of at least €1.';
+    if (values.images.length === 0) local.imageIds = t('adForm.needPhoto');
+    if (!values.categoryId) local.categoryId = t('adForm.needCategory');
+    if (!Number.isFinite(price) || price < 1) local.price = t('adForm.needPrice');
     if (Object.keys(local).length > 0) {
       setErrors(local);
       return;
@@ -135,9 +138,9 @@ export function AdForm({
         imageIds: values.images.map((i) => i.id),
       });
     } catch (error) {
-      if (error instanceof ApiError && Object.keys(error.fieldErrors).length > 0)
-        setErrors(error.fieldErrors);
-      else setFormError(errorMessage(error));
+      const { form, ...fields } = formErrors(error);
+      setErrors(fields);
+      setFormError(form ?? null);
     } finally {
       setSubmitting(false);
     }
@@ -150,10 +153,8 @@ export function AdForm({
       <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-semibold">Photos</h2>
-            <p className="text-sm text-muted">
-              Up to 4 JPEG, PNG or WebP photos, 5 MB each. The first one is the cover.
-            </p>
+            <h2 className="font-semibold">{t('adForm.photos')}</h2>
+            <p className="text-sm text-muted">{t('adForm.photosHint')}</p>
           </div>
           <Button
             variant="secondary"
@@ -162,7 +163,7 @@ export function AdForm({
             loading={ai.isPending}
             disabled={!newFiles}
           >
-            ✨ Fill in with AI
+            ✨ {t('adForm.fillWithAi')}
           </Button>
         </div>
 
@@ -175,17 +176,18 @@ export function AdForm({
               <img src={image.url} alt="" className="size-full object-cover" />
               {i === 0 && (
                 <span className="absolute top-2 left-2 rounded-md bg-brand-600 px-2 py-0.5 text-xs text-white">
-                  Cover
+                  {t('adForm.cover')}
                 </span>
               )}
-              <div className="absolute inset-x-2 bottom-2 flex gap-1 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
+              {/* Shown on hover with a mouse; always shown on touch screens, which cannot hover. */}
+              <div className="absolute inset-x-2 bottom-2 flex gap-1 transition pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100">
                 {i > 0 && (
                   <button
                     type="button"
                     onClick={() => makeMain(image.id)}
                     className="flex-1 rounded-md bg-white/90 px-2 py-1 text-xs shadow"
                   >
-                    Make cover
+                    {t('adForm.makeCover')}
                   </button>
                 )}
                 <button
@@ -193,13 +195,13 @@ export function AdForm({
                   onClick={() => removeImage(image.id)}
                   className="rounded-md bg-white/90 px-2 py-1 text-xs text-red-600 shadow"
                 >
-                  Remove
+                  {t('common.remove')}
                 </button>
               </div>
             </div>
           ))}
 
-          {values.images.length < MAX_IMAGES && (
+          {values.images.length < limits.adImages && (
             <label
               className={cn(
                 'flex aspect-square cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed text-sm text-muted transition hover:border-brand-500 hover:text-brand-700',
@@ -207,7 +209,7 @@ export function AdForm({
               )}
             >
               {upload.isPending ? <Spinner /> : <span className="text-2xl">+</span>}
-              <span>Add photo</span>
+              <span>{t('adForm.addPhoto')}</span>
               <input
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
@@ -224,35 +226,42 @@ export function AdForm({
         {errors.imageIds && <p className="text-sm text-red-600">{errors.imageIds}</p>}
         {aiNotice && <Notice>{aiNotice}</Notice>}
         {!newFiles && values.images.length > 0 && (
-          <p className="text-xs text-muted">AI suggestions work with newly added photos.</p>
+          <p className="text-xs text-muted">{t('adForm.aiNeedsNewPhotos')}</p>
         )}
       </Card>
 
       <Card className="space-y-4">
-        <Field label="Title" error={errors.title} hint={`${values.title.length}/35`}>
+        <Field
+          label={t('adForm.title')}
+          error={errors.title}
+          hint={`${values.title.length}/${limits.adTitle}`}
+        >
           <Input
             value={values.title}
-            maxLength={35}
+            maxLength={limits.adTitle}
             required
             onChange={(e) => set('title', e.target.value)}
-            placeholder="e.g. iPhone 12 128GB, like new"
+            placeholder={t('adForm.titlePlaceholder')}
           />
         </Field>
         <Field
-          label="Description"
+          label={t('adForm.description')}
           error={errors.description}
-          hint={`${values.description.length}/250 (at least 20)`}
+          hint={t('adForm.descriptionHint', {
+            length: values.description.length,
+            ...limits.adDescription,
+          })}
         >
           <Textarea
             value={values.description}
-            maxLength={250}
+            maxLength={limits.adDescription.max}
             required
             onChange={(e) => set('description', e.target.value)}
-            placeholder="Condition, size, what is included, why you sell it…"
+            placeholder={t('adForm.descriptionPlaceholder')}
           />
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Price (EUR)" error={errors.price}>
+          <Field label={t('adForm.price')} error={errors.price}>
             <Input
               type="number"
               inputMode="decimal"
@@ -263,10 +272,10 @@ export function AdForm({
               onChange={(e) => set('price', e.target.value)}
             />
           </Field>
-          <Field label="Category" error={errors.categoryId}>
+          <Field label={t('adForm.category')} error={errors.categoryId}>
             <Select value={values.categoryId} onChange={(e) => set('categoryId', e.target.value)}>
-              <option value="">Select a category…</option>
-              {categories.data?.map((c) => (
+              <option value="">{t('adForm.selectCategory')}</option>
+              {categories.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>
@@ -277,21 +286,17 @@ export function AdForm({
       </Card>
 
       <Card className="space-y-4">
-        <Field
-          label="Location"
-          error={errors.location}
-          hint="City or neighbourhood buyers will see."
-        >
+        <Field label={t('adForm.location')} error={errors.location} hint={t('adForm.locationHint')}>
           <Input
             value={values.location}
-            maxLength={100}
+            maxLength={limits.adLocation}
             onChange={(e) => set('location', e.target.value)}
-            placeholder="e.g. Sofia, Lozenets"
+            placeholder={t('adForm.locationPlaceholder')}
           />
         </Field>
         <div className="flex flex-wrap items-center gap-3">
           <Button variant="secondary" size="sm" onClick={() => setShowMap(!showMap)}>
-            {showMap ? 'Hide map' : '📍 Pin on map (optional)'}
+            {showMap ? t('adForm.hideMap') : `📍 ${t('adForm.pinOnMap')}`}
           </Button>
           {values.coords && (
             <>
@@ -299,7 +304,7 @@ export function AdForm({
                 {values.coords.lat}, {values.coords.lng}
               </span>
               <Button variant="ghost" size="sm" onClick={() => set('coords', null)}>
-                Clear pin
+                {t('adForm.clearPin')}
               </Button>
             </>
           )}
@@ -310,7 +315,7 @@ export function AdForm({
       {formError && <ErrorBox>{formError}</ErrorBox>}
 
       <div className="flex justify-end">
-        <Button type="submit" loading={submitting} className="px-8">
+        <Button type="submit" loading={submitting} className="w-full px-8 sm:w-auto">
           {submitLabel}
         </Button>
       </div>

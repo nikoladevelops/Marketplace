@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Button } from './ui';
 
 export function Pagination({
@@ -9,14 +10,15 @@ export function Pagination({
   totalPages: number;
   onChange: (page: number) => void;
 }) {
+  const { t } = useTranslation();
   if (totalPages <= 1) return null;
   return (
-    <nav className="flex items-center justify-center gap-3 pt-6" aria-label="Pagination">
+    <nav className="flex items-center justify-center gap-3 pt-6" aria-label={t('pagination.label')}>
       <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => onChange(page - 1)}>
-        ← Previous
+        ← {t('pagination.previous')}
       </Button>
       <span className="text-sm text-muted">
-        Page {page} of {totalPages}
+        {t('pagination.page', { page, total: totalPages })}
       </span>
       <Button
         variant="secondary"
@@ -24,7 +26,7 @@ export function Pagination({
         disabled={page >= totalPages}
         onClick={() => onChange(page + 1)}
       >
-        Next →
+        {t('pagination.next')} →
       </Button>
     </nav>
   );

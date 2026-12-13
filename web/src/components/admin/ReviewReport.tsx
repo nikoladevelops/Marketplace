@@ -1,9 +1,9 @@
+import { useTranslation } from 'react-i18next';
 import { errorMessage } from '@/api/fetcher';
 import {
   useAdminGetReportChat,
   useAdminResolveReport,
 } from '@/api/generated/endpoints/admin/admin';
-import { reportReasonLabels } from '@/components/chat/ReportDialog';
 import { Button, ErrorBox, PageSpinner, cn } from '@/components/ui';
 import { useRefreshAdmin } from '@/lib/admin';
 import { formatDate, formatTime } from '@/lib/format';
@@ -11,6 +11,7 @@ import { formatDate, formatTime } from '@/lib/format';
 // The reported chat, read-only, with "Dismiss" and "Suspend" buttons.
 // This dialog is the only place where an admin can read a private conversation.
 export function ReviewReport({ id, onDone }: { id: number; onDone: () => void }) {
+  const { t } = useTranslation();
   const log = useAdminGetReportChat(id);
   const resolve = useAdminResolveReport();
   const refresh = useRefreshAdmin();
@@ -33,13 +34,15 @@ export function ReviewReport({ id, onDone }: { id: number; onDone: () => void })
     <div className="space-y-4">
       <div className="rounded-lg bg-amber-50 p-3 text-sm">
         <p>
-          <span className="font-medium">{reportReasonLabels[report.reason]}</span>:{' '}
+          <span className="font-medium">{t(`reportReasons.${report.reason}`)}</span>:{' '}
           {report.description}
         </p>
       </div>
 
       <div className="max-h-80 space-y-2 overflow-y-auto rounded-lg border border-slate-200 p-3">
-        {messages.length === 0 && <p className="text-center text-sm text-muted">No messages.</p>}
+        {messages.length === 0 && (
+          <p className="text-center text-sm text-muted">{t('admin.noMessages')}</p>
+        )}
         {messages.map((m) => {
           const reported = m.senderUserName === report.reportedUserName;
           return (
@@ -69,19 +72,21 @@ export function ReviewReport({ id, onDone }: { id: number; onDone: () => void })
             loading={resolve.isPending && resolve.variables?.data.action === 'Dismissed'}
             onClick={() => act('Dismissed')}
           >
-            Dismiss
+            {t('admin.dismiss')}
           </Button>
           <Button
             variant="danger"
             loading={resolve.isPending && resolve.variables?.data.action === 'Banned'}
             onClick={() => act('Banned')}
           >
-            Suspend {report.reportedUserName}
+            {t('admin.suspendName', { name: report.reportedUserName })}
           </Button>
         </div>
       ) : (
         <p className="text-right text-sm text-muted">
-          Resolved: {report.actionTaken === 'Banned' ? 'user suspended' : 'dismissed'}.
+          {report.actionTaken === 'Banned'
+            ? t('admin.resolvedSuspended')
+            : t('admin.resolvedDismissed')}
         </p>
       )}
     </div>

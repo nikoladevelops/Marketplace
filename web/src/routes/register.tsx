@@ -1,7 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query';
+import { formErrors } from '@/lib/forms';
+import { limits } from '@/lib/limits';
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
-import { ApiError, errorMessage } from '@/api/fetcher';
+import { Trans, useTranslation } from 'react-i18next';
 import { login, useRegister } from '@/api/generated/endpoints/auth/auth';
 import { Button, Card, ErrorBox, Field, Input } from '@/components/ui';
 import { currentUserQuery } from '@/lib/auth';
@@ -10,6 +12,7 @@ import { solveChallenge } from '@/lib/challenge';
 export const Route = createFileRoute('/register')({ component: Register });
 
 function Register() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const register = useRegister();
@@ -21,17 +24,14 @@ function Register() {
     terms: false,
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setErrors({});
-    setError(null);
 
-    if (form.password !== form.confirm)
-      return setErrors({ confirm: 'The passwords do not match.' });
-    if (!form.terms) return setError('Please confirm you have read the privacy notice.');
+    if (form.password !== form.confirm) return setErrors({ confirm: t('register.mismatch') });
+    if (!form.terms) return setErrors({ form: t('register.needTerms') });
 
     setBusy(true);
     try {
@@ -44,9 +44,7 @@ function Register() {
       await queryClient.invalidateQueries({ queryKey: currentUserQuery.queryKey });
       await navigate({ to: '/' });
     } catch (err) {
-      if (err instanceof ApiError && Object.keys(err.fieldErrors).length > 0)
-        setErrors(err.fieldErrors);
-      else setError(errorMessage(err));
+      setErrors(formErrors(err));
     } finally {
       setBusy(false);
     }
@@ -56,29 +54,29 @@ function Register() {
     setForm({ ...form, [key]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
 
   return (
-    <div className="mx-auto max-w-md py-10">
-      <Card className="space-y-6 p-8">
+    <div className="mx-auto max-w-md py-4 sm:py-10">
+      <Card className="space-y-6 p-6 sm:p-8">
         <div>
-          <h1 className="text-2xl font-semibold">Create your account</h1>
-          <p className="mt-1 text-sm text-muted">Free, and you can list up to 20 ads.</p>
+          <h1 className="text-2xl font-semibold">{t('register.title')}</h1>
+          <p className="mt-1 text-sm text-muted">{t('register.subtitle')}</p>
         </div>
         <form onSubmit={submit} className="space-y-4">
           <Field
-            label="User name"
+            label={t('register.userName')}
             error={errors.userName}
-            hint="3–15 characters: letters, digits, _ - ."
+            hint={t('register.userNameHint')}
           >
             <Input
               autoComplete="username"
               value={form.userName}
               onChange={set('userName')}
               required
-              minLength={3}
-              maxLength={15}
+              minLength={limits.userName.min}
+              maxLength={limits.userName.max}
               autoFocus
             />
           </Field>
-          <Field label="Email" error={errors.email} hint="Only shown to others if you choose so.">
+          <Field label={t('register.email')} error={errors.email} hint={t('register.emailHint')}>
             <Input
               type="email"
               autoComplete="email"
@@ -88,9 +86,9 @@ function Register() {
             />
           </Field>
           <Field
-            label="Password"
+            label={t('register.password')}
             error={errors.password}
-            hint="At least 8 characters with upper and lower case, a digit and a symbol."
+            hint={t('register.passwordHint')}
           >
             <Input
               type="password"
@@ -101,7 +99,7 @@ function Register() {
               minLength={8}
             />
           </Field>
-          <Field label="Confirm password" error={errors.confirm}>
+          <Field label={t('register.confirm')} error={errors.confirm}>
             <Input
               type="password"
               autoComplete="new-password"
@@ -117,25 +115,34 @@ function Register() {
               onChange={set('terms')}
               className="accent-brand-600"
             />
-            I have read the{' '}
-            <Link to="/privacy" target="_blank" className="text-brand-700 hover:underline">
-              privacy notice
-            </Link>
-            .
+            <span>
+              <Trans
+                i18nKey="register.terms"
+                components={{
+                  link: (
+                    <Link
+                      to="/privacy"
+                      target="_blank"
+                      className="text-brand-700 hover:underline"
+                    />
+                  ),
+                }}
+              />
+            </span>
           </label>
-          {error && <ErrorBox>{error}</ErrorBox>}
+          {errors.form && <ErrorBox>{errors.form}</ErrorBox>}
           <Button type="submit" loading={busy} className="w-full">
-            Create account
+            {t('register.submit')}
           </Button>
         </form>
         <p className="text-center text-sm text-muted">
-          Already registered?{' '}
+          {t('register.already')}{' '}
           <Link
             to="/login"
             search={{ redirect: undefined }}
             className="font-medium text-brand-700 hover:underline"
           >
-            Sign in
+            {t('register.signIn')}
           </Link>
         </p>
       </Card>

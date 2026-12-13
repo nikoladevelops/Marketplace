@@ -1,5 +1,6 @@
 import { Link, useLocation } from '@tanstack/react-router';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { errorMessage } from '@/api/fetcher';
 import { useRevealContact } from '@/api/generated/endpoints/profiles/profiles';
 import type { ContactInfo } from '@/api/generated/model';
@@ -18,6 +19,7 @@ export function ContactDetails({
   phone: ContactInfo | null;
   email: ContactInfo | null;
 }) {
+  const { t } = useTranslation();
   const { user } = useCurrentUser();
   const { pathname } = useLocation();
   const [wantsToSee, setWantsToSee] = useState(false);
@@ -34,7 +36,7 @@ export function ContactDetails({
     <div className="space-y-2">
       {phone && (
         <Row
-          label="Phone"
+          label={t('contact.phone')}
           scheme="tel"
           value={real?.phone ?? phone.value}
           usable={!phone.isCensored || !!real?.phone}
@@ -42,7 +44,7 @@ export function ContactDetails({
       )}
       {email && (
         <Row
-          label="Email"
+          label={t('contact.email')}
           scheme="mailto"
           value={real?.email ?? email.value}
           usable={!email.isCensored || !!real?.email}
@@ -59,7 +61,7 @@ export function ContactDetails({
             loading={revealed.isFetching}
             onClick={() => setWantsToSee(true)}
           >
-            Show contact details
+            {t('contact.show')}
           </Button>
         ) : (
           <Link
@@ -67,7 +69,7 @@ export function ContactDetails({
             search={{ redirect: pathname }}
             className="block text-center text-sm text-brand-700 hover:underline"
           >
-            Sign in to see contact details
+            {t('contact.signIn')}
           </Link>
         ))}
 
@@ -88,10 +90,13 @@ function Row({
   usable: boolean;
 }) {
   return (
-    <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm">
+    <div className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-sm">
       <span className="text-muted">{label}</span>
       {usable ? (
-        <a href={`${scheme}:${value}`} className="font-medium text-brand-700 hover:underline">
+        <a
+          href={`${scheme}:${value}`}
+          className="min-w-0 truncate font-medium text-brand-700 hover:underline"
+        >
           {value}
         </a>
       ) : (
