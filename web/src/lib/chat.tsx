@@ -1,12 +1,7 @@
-import {
-  HubConnectionBuilder,
-  HubConnectionState,
-  LogLevel,
-  type HubConnection,
-} from '@microsoft/signalr';
+import { HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/signalr';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import {
   getGetConversationsQueryKey,
   getGetThreadQueryKey,
@@ -36,16 +31,13 @@ export function addMessageToThread(
   );
 }
 
-const ChatContext = createContext<HubConnection | null>(null);
-export const useChatConnection = () => useContext(ChatContext);
-
-// One SignalR connection per signed-in browser tab. The server pushes events, and we fold them
-// into the TanStack Query cache, so every component showing chat data updates by itself.
+// One SignalR connection per signed-in browser tab. It only receives: the server pushes events and
+// we fold them into the TanStack Query cache, so every component showing chat data updates by itself.
+// Everything the user does (send, mark as read, ...) goes through the REST API.
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { user } = useCurrentUser();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [connection, setConnection] = useState<HubConnection | null>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -86,23 +78,23 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         }),
     );
 
+    // The server closes the connection when the session ends (logout everywhere, password change,
+    // ban, new role). Ask who we are again: the app then shows the signed-out state at once.
+    hub.onclose(() => void queryClient.invalidateQueries({ queryKey: currentUserQuery.queryKey }));
+
     // Start one tick later: React's development StrictMode mounts, unmounts and remounts every
     // component once, and this way the throw-away first mount never opens a connection.
     const timer = setTimeout(() => {
-      hub
-        .start()
-        .then(() => setConnection(hub))
-        .catch(() => {
-          /* the REST endpoints still work without real-time updates */
-        });
+      hub.start().catch(() => {
+        /* the REST endpoints still work without real-time updates */
+      });
     }, 0);
 
     return () => {
       clearTimeout(timer);
-      setConnection(null);
       if (hub.state !== HubConnectionState.Disconnected) void hub.stop();
     };
   }, [user?.id, queryClient, navigate]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return <ChatContext.Provider value={connection}>{children}</ChatContext.Provider>;
+  return children;
 }

@@ -3,8 +3,10 @@ import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
 import { ApiError, errorMessage } from '@/api/fetcher';
 import { useLogin } from '@/api/generated/endpoints/auth/auth';
+import type { ProofOfWork } from '@/api/generated/model';
 import { Button, Card, ErrorBox, Field, Input } from '@/components/ui';
 import { currentUserQuery } from '@/lib/auth';
+import { solveChallenge } from '@/lib/challenge';
 import { safeRedirect } from '@/lib/guards';
 
 export const Route = createFileRoute('/login')({
@@ -21,13 +23,24 @@ function Login() {
   const login = useLogin();
   const [form, setForm] = useState({ login: '', password: '', rememberMe: true });
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // useCookies: the API answers with an HttpOnly cookie instead of a token we would have to store.
+  const signIn = (proof?: ProofOfWork) =>
+    login.mutateAsync({ data: { ...form, proof }, params: { useCookies: true } });
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    setBusy(true);
     try {
-      // useCookies: the API answers with an HttpOnly cookie instead of a token we would have to store.
-      await login.mutateAsync({ data: form, params: { useCookies: true } });
+      try {
+        await signIn();
+      } catch (err) {
+        // After a few wrong passwords the API wants a solved security check; solve it and retry once.
+        if (!(err instanceof ApiError && err.code === 'challenge_required')) throw err;
+        await signIn(await solveChallenge());
+      }
       await queryClient.invalidateQueries({ queryKey: currentUserQuery.queryKey });
       await navigate({ to: safeRedirect(redirect) });
     } catch (err) {
@@ -36,6 +49,8 @@ function Login() {
           ? 'This account has been suspended.'
           : errorMessage(err),
       );
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -75,7 +90,7 @@ function Login() {
             Keep me signed in
           </label>
           {error && <ErrorBox>{error}</ErrorBox>}
-          <Button type="submit" loading={login.isPending} className="w-full">
+          <Button type="submit" loading={busy} className="w-full">
             Sign in
           </Button>
         </form>

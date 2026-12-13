@@ -9,6 +9,7 @@ import {
 } from '@/api/generated/endpoints/profiles/profiles';
 import { useBlockUser, useUnblockUser } from '@/api/generated/endpoints/chat/chat';
 import { AdGrid } from '@/components/AdCard';
+import { ContactDetails } from '@/components/ContactDetails';
 import { Pagination } from '@/components/Pagination';
 import { Avatar, Badge, Button, Card, EmptyState, ErrorBox, PageSpinner } from '@/components/ui';
 import { useCurrentUser } from '@/lib/auth';
@@ -50,18 +51,8 @@ function Profile() {
           </div>
           <p className="text-sm text-muted">Member since {formatDate(p.memberSinceUtc)}</p>
           {p.description && <p className="max-w-2xl whitespace-pre-line">{p.description}</p>}
-          <div className="flex flex-wrap gap-4 text-sm">
-            {p.phone && <span>📞 {p.phone.value}</span>}
-            {p.email && <span>✉️ {p.email.value}</span>}
-            {(p.phone?.isCensored || p.email?.isCensored) && (
-              <Link
-                to="/login"
-                search={{ redirect: `/users/${p.userName}` }}
-                className="text-brand-700 hover:underline"
-              >
-                Sign in to see contact details
-              </Link>
-            )}
+          <div className="max-w-sm">
+            <ContactDetails userName={p.userName} phone={p.phone} email={p.email} />
           </div>
         </div>
         <div className="flex gap-2">

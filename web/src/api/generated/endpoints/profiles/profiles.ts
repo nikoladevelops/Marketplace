@@ -25,10 +25,12 @@ import type {
 
 import type {
   ChangePasswordRequest,
+  ContactDetailsResponse,
   GetUserAdsParams,
   HttpValidationProblemDetails,
   MyProfileResponse,
   PagedResultOfAdSummary,
+  ProblemDetails,
   PublicProfileResponse,
   UpdateProfileRequest,
   UploadAvatarBody
@@ -270,6 +272,100 @@ export function useGetUserAds<TData = Awaited<ReturnType<typeof getUserAds>>, TE
   const queryOptions = getGetUserAdsQueryOptions(userName,params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getUserAds>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getRevealContactUrl = (userName: string,) => {
+
+
+
+
+  return `/api/users/${userName}/contact`
+}
+
+export const revealContact = async (userName: string, options?: Parameters<typeof apiFetch>[1]): Promise<ContactDetailsResponse> => {
+
+  return apiFetch<ContactDetailsResponse>(getRevealContactUrl(userName),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getRevealContactQueryKey = (userName: string,) => {
+    const queryKey = [
+    `/api/users/${userName}/contact`
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof revealContact>>, ProblemDetails>;
+    }
+
+
+export const getRevealContactQueryOptions = <TData = Awaited<ReturnType<typeof revealContact>>, TError = ProblemDetails>(userName: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof revealContact>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getRevealContactQueryKey(userName);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof revealContact>>> = ({ signal }) => revealContact(userName, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: userName !== null && userName !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof revealContact>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof revealContact>>, TError> }
+}
+
+export type RevealContactQueryResult = NonNullable<Awaited<ReturnType<typeof revealContact>>>
+export type RevealContactQueryError = ProblemDetails
+
+
+export function useRevealContact<TData = Awaited<ReturnType<typeof revealContact>>, TError = ProblemDetails>(
+ userName: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof revealContact>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof revealContact>>,
+          TError,
+          Awaited<ReturnType<typeof revealContact>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof revealContact>>, TError> }
+export function useRevealContact<TData = Awaited<ReturnType<typeof revealContact>>, TError = ProblemDetails>(
+ userName: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof revealContact>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof revealContact>>,
+          TError,
+          Awaited<ReturnType<typeof revealContact>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof revealContact>>, TError> }
+export function useRevealContact<TData = Awaited<ReturnType<typeof revealContact>>, TError = ProblemDetails>(
+ userName: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof revealContact>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof revealContact>>, TError> }
+export function useRevealContact<TData = Awaited<ReturnType<typeof revealContact>>, TError = ProblemDetails>(
+ userName: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof revealContact>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof revealContact>>, TError> } {
+
+  const queryOptions = getRevealContactQueryOptions(userName,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof revealContact>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }

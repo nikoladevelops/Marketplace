@@ -1,9 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { getThread } from '@/api/generated/endpoints/chat/chat';
+import { getThread, markThreadRead } from '@/api/generated/endpoints/chat/chat';
 import type { ChatMessageResponse, ThreadResponse } from '@/api/generated/model';
 import { Button, Card, cn } from '@/components/ui';
 import { useCurrentUser } from '@/lib/auth';
-import { useChatConnection } from '@/lib/chat';
 import { formatTime } from '@/lib/format';
 
 type OlderMessages = { messages: ChatMessageResponse[]; hasOlder: boolean };
@@ -19,7 +18,6 @@ export function MessageList({
   thread: ThreadResponse;
 }) {
   const { user } = useCurrentUser();
-  const connection = useChatConnection();
   const [older, setOlder] = useState<OlderMessages | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -30,8 +28,8 @@ export function MessageList({
 
   // A message from the partner arrived while this chat is open: it counts as read.
   useEffect(() => {
-    if (connection && newest && newest.senderUserName === partner && !newest.readAtUtc) {
-      void connection.invoke('MarkThreadRead', adId, partner).catch(() => undefined);
+    if (newest && newest.senderUserName === partner && !newest.readAtUtc) {
+      void markThreadRead(adId, partner).catch(() => undefined);
     }
   }, [newest?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 

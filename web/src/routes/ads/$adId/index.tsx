@@ -3,7 +3,7 @@ import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { ApiError, errorMessage } from '@/api/fetcher';
 import { useDeleteAd, useGetAd } from '@/api/generated/endpoints/ads/ads';
-import type { ContactInfo } from '@/api/generated/model';
+import { ContactDetails } from '@/components/ContactDetails';
 import { ImageGallery } from '@/components/ImageGallery';
 import { MapView } from '@/components/Map';
 import {
@@ -100,8 +100,7 @@ function AdPage() {
             </div>
           </Link>
           <p className="text-sm text-muted">📍 {a.location}</p>
-          <Contact label="Phone" info={a.owner.phone} signedIn={!!user} />
-          <Contact label="Email" info={a.owner.email} signedIn={!!user} />
+          <ContactDetails userName={a.owner.userName} phone={a.owner.phone} email={a.owner.email} />
 
           {!isOwner &&
             (user ? (
@@ -147,34 +146,6 @@ function AdPage() {
           </Button>
         </div>
       </Modal>
-    </div>
-  );
-}
-
-function Contact({
-  label,
-  info,
-  signedIn,
-}: {
-  label: string;
-  info: ContactInfo | null;
-  signedIn: boolean;
-}) {
-  if (!info) return null;
-  return (
-    <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm">
-      <span className="text-muted">{label}</span>
-      {info.isCensored && !signedIn ? (
-        <span title="Sign in to see the full contact">{info.value}</span>
-      ) : label === 'Phone' ? (
-        <a href={`tel:${info.value}`} className="font-medium text-brand-700 hover:underline">
-          {info.value}
-        </a>
-      ) : (
-        <a href={`mailto:${info.value}`} className="font-medium text-brand-700 hover:underline">
-          {info.value}
-        </a>
-      )}
     </div>
   );
 }

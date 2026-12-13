@@ -5,6 +5,7 @@ import { ApiError, errorMessage } from '@/api/fetcher';
 import { login, useRegister } from '@/api/generated/endpoints/auth/auth';
 import { Button, Card, ErrorBox, Field, Input } from '@/components/ui';
 import { currentUserQuery } from '@/lib/auth';
+import { solveChallenge } from '@/lib/challenge';
 
 export const Route = createFileRoute('/register')({ component: Register });
 
@@ -21,6 +22,7 @@ function Register() {
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -31,9 +33,12 @@ function Register() {
       return setErrors({ confirm: 'The passwords do not match.' });
     if (!form.terms) return setError('Please confirm you have read the privacy notice.');
 
+    setBusy(true);
     try {
+      // A second of hashing in the browser keeps registration bots away (see lib/challenge.ts).
+      const proof = await solveChallenge();
       await register.mutateAsync({
-        data: { userName: form.userName, email: form.email, password: form.password },
+        data: { userName: form.userName, email: form.email, password: form.password, proof },
       });
       await login({ login: form.userName, password: form.password }, { useCookies: true });
       await queryClient.invalidateQueries({ queryKey: currentUserQuery.queryKey });
@@ -42,6 +47,8 @@ function Register() {
       if (err instanceof ApiError && Object.keys(err.fieldErrors).length > 0)
         setErrors(err.fieldErrors);
       else setError(errorMessage(err));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -117,7 +124,7 @@ function Register() {
             .
           </label>
           {error && <ErrorBox>{error}</ErrorBox>}
-          <Button type="submit" loading={register.isPending} className="w-full">
+          <Button type="submit" loading={busy} className="w-full">
             Create account
           </Button>
         </form>

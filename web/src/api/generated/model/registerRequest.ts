@@ -4,6 +4,7 @@
  * Marketplace.Api | v1
  * OpenAPI spec version: 1.0.0
  */
+import type { ProofOfWork } from './proofOfWork';
 
 export interface RegisterRequest {
   /**
@@ -22,4 +23,5 @@ export interface RegisterRequest {
      * @maxLength 100
      */
   password: string;
+  proof: null | ProofOfWork;
 }

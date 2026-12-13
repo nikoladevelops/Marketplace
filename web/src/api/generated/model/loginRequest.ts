@@ -4,6 +4,7 @@
  * Marketplace.Api | v1
  * OpenAPI spec version: 1.0.0
  */
+import type { ProofOfWork } from './proofOfWork';
 
 export interface LoginRequest {
   /**
@@ -17,4 +18,5 @@ export interface LoginRequest {
      */
   password: string;
   rememberMe?: boolean;
+  proof?: null | ProofOfWork;
 }
