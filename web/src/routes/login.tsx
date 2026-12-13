@@ -1,0 +1,91 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
+import { useState, type FormEvent } from 'react';
+import { ApiError, errorMessage } from '@/api/fetcher';
+import { useLogin } from '@/api/generated/endpoints/auth/auth';
+import { Button, Card, ErrorBox, Field, Input } from '@/components/ui';
+import { currentUserQuery } from '@/lib/auth';
+import { safeRedirect } from '@/lib/guards';
+
+export const Route = createFileRoute('/login')({
+  validateSearch: (s: Record<string, unknown>) => ({
+    redirect: typeof s.redirect === 'string' ? s.redirect : undefined,
+  }),
+  component: Login,
+});
+
+function Login() {
+  const { redirect } = Route.useSearch();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const login = useLogin();
+  const [form, setForm] = useState({ login: '', password: '', rememberMe: true });
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    try {
+      // useCookies: the API answers with an HttpOnly cookie instead of a token we would have to store.
+      await login.mutateAsync({ data: form, params: { useCookies: true } });
+      await queryClient.invalidateQueries({ queryKey: currentUserQuery.queryKey });
+      await navigate({ to: safeRedirect(redirect) });
+    } catch (err) {
+      setError(
+        err instanceof ApiError && err.code === 'account_banned'
+          ? 'This account has been suspended.'
+          : errorMessage(err),
+      );
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-md py-10">
+      <Card className="space-y-6 p-8">
+        <div>
+          <h1 className="text-2xl font-semibold">Welcome back</h1>
+          <p className="mt-1 text-sm text-muted">Sign in with your user name or email.</p>
+        </div>
+        <form onSubmit={submit} className="space-y-4">
+          <Field label="User name or email">
+            <Input
+              autoComplete="username"
+              value={form.login}
+              onChange={(e) => setForm({ ...form, login: e.target.value })}
+              required
+              autoFocus
+            />
+          </Field>
+          <Field label="Password">
+            <Input
+              type="password"
+              autoComplete="current-password"
+              value={form.password}
+              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              required
+            />
+          </Field>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={form.rememberMe}
+              onChange={(e) => setForm({ ...form, rememberMe: e.target.checked })}
+              className="accent-brand-600"
+            />
+            Keep me signed in
+          </label>
+          {error && <ErrorBox>{error}</ErrorBox>}
+          <Button type="submit" loading={login.isPending} className="w-full">
+            Sign in
+          </Button>
+        </form>
+        <p className="text-center text-sm text-muted">
+          New here?{' '}
+          <Link to="/register" className="font-medium text-brand-700 hover:underline">
+            Create an account
+          </Link>
+        </p>
+      </Card>
+    </div>
+  );
+}

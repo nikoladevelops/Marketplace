@@ -1,0 +1,226 @@
+using Marketplace.Api.Domain;
+using Marketplace.Api.Features.Common;
+using Marketplace.Api.Infrastructure.Database;
+using Marketplace.Api.Infrastructure.Storage;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
+
+namespace Marketplace.Api.Features.Chat;
+
+// All chat rules live here, shared by the REST endpoints and the SignalR hub:
+//   - a thread is (ad, me, partner) and one of the two must own the ad
+//   - nobody can message themselves
+//   - a block in either direction stops messages, except from admins
+//   - banned users cannot receive new messages
+public sealed class ChatService(AppDbContext db, IFileStorage storage, IHubContext<ChatHub, IChatHubClient> hub)
+{
+    public const int PageSize = 50;
+
+    public sealed record Participant(string Id, string UserName, string? AvatarKey, bool IsAdmin, AccountStatus Status);
+
+    public sealed record ThreadContext(Ad Ad, string? AdImageKey, string AdOwnerUserName, Participant Me, Participant Partner);
+
+    public enum ThreadError { None, AdNotFound, PartnerNotFound, NotAParticipant, Self }
+
+    public async Task<(ThreadContext? Thread, ThreadError Error)> ResolveAsync(string meId, int adId, string partnerUserName, CancellationToken ct)
+    {
+        var ad = await db.Ads.AsNoTracking()
+            .Where(a => a.Id == adId)
+            .Select(a => new
+            {
+                Ad = a,
+                ImageKey = a.Images.OrderBy(i => i.SortOrder).Select(i => i.StorageKey).FirstOrDefault(),
+                OwnerUserName = a.Owner.UserName!,
+            })
+            .FirstOrDefaultAsync(ct);
+
+        if (ad is null)
+        {
+            return (null, ThreadError.AdNotFound);
+        }
+
+        string normalized = partnerUserName.ToUpperInvariant();
+        var people = await db.Users.AsNoTracking()
+            .Where(u => u.Id == meId || u.NormalizedUserName == normalized)
+            .Select(u => new Participant(u.Id, u.UserName!, u.AvatarKey,
+                db.UserRoles.Any(ur => ur.UserId == u.Id && db.Roles.Any(r => r.Id == ur.RoleId && r.Name == Roles.Admin)),
+                u.Status))
+            .ToListAsync(ct);
+
+        Participant? me = people.FirstOrDefault(p => p.Id == meId);
+        Participant? partner = people.FirstOrDefault(p => p.UserName.ToUpperInvariant() == normalized);
+
+        if (me is null || partner is null)
+        {
+            return (null, ThreadError.PartnerNotFound);
+        }
+
+        if (partner.Id == me.Id)
+        {
+            return (null, ThreadError.Self);
+        }
+
+        if (ad.Ad.OwnerId != me.Id && ad.Ad.OwnerId != partner.Id)
+        {
+            return (null, ThreadError.NotAParticipant);
+        }
+
+        return (new ThreadContext(ad.Ad, ad.ImageKey, ad.OwnerUserName, me, partner), ThreadError.None);
+    }
+
+    public static IResult ToProblem(ThreadError error) => error switch
+    {
+        ThreadError.AdNotFound => Problems.NotFound("This ad does not exist."),
+        ThreadError.PartnerNotFound => Problems.NotFound("No such user."),
+        ThreadError.Self => Problems.Validation("partner", "You cannot message yourself."),
+        _ => Problems.Forbidden("not_a_participant", "Chats are only possible between an ad's owner and an interested buyer."),
+    };
+
+    public async Task<(bool BlockedByMe, bool HasBlockedMe)> GetBlocksAsync(string meId, string partnerId, CancellationToken ct)
+    {
+        var blocks = await db.UserBlocks.AsNoTracking()
+            .Where(b => (b.BlockerId == meId && b.BlockedId == partnerId) || (b.BlockerId == partnerId && b.BlockedId == meId))
+            .Select(b => b.BlockerId)
+            .ToListAsync(ct);
+
+        return (blocks.Contains(meId), blocks.Contains(partnerId));
+    }
+
+    public async Task<string?> CanSendAsync(ThreadContext thread, CancellationToken ct)
+    {
+        if (thread.Partner.Status == AccountStatus.Banned)
+        {
+            return "This user is no longer available.";
+        }
+
+        if (thread.Me.IsAdmin)
+        {
+            return null;
+        }
+
+        var (blockedByMe, hasBlockedMe) = await GetBlocksAsync(thread.Me.Id, thread.Partner.Id, ct);
+
+        return blockedByMe || hasBlockedMe ? "Messaging is unavailable because one of you has blocked the other." : null;
+    }
+
+    public async Task<(ChatMessageResponse? Message, IResult? Error)> SendAsync(string meId, int adId, string partnerUserName, string body, CancellationToken ct)
+    {
+        body = body.Trim();
+
+        if (body.Length is 0 or > ChatMessage.BodyMax)
+        {
+            return (null, Problems.Validation("body", $"Messages must be 1 to {ChatMessage.BodyMax} characters."));
+        }
+
+        var (thread, error) = await ResolveAsync(meId, adId, partnerUserName, ct);
+
+        if (thread is null)
+        {
+            return (null, ToProblem(error));
+        }
+
+        if (await CanSendAsync(thread, ct) is { } reason)
+        {
+            return (null, Problems.Forbidden("cannot_send", reason));
+        }
+
+        var message = new ChatMessage { AdId = adId, SenderId = meId, ReceiverId = thread.Partner.Id, Body = body };
+        db.ChatMessages.Add(message);
+        await db.SaveChangesAsync(ct);
+
+        var response = new ChatMessageResponse(message.Id, adId, thread.Me.UserName, thread.Partner.UserName, body, message.SentAtUtc, null);
+
+        // Both sides get the event: the receiver to show it, the sender's other tabs/devices to stay in sync.
+        await hub.Clients.Users(meId, thread.Partner.Id).MessageReceived(response);
+
+        return (response, null);
+    }
+
+    public async Task MarkReadAsync(ThreadContext thread, CancellationToken ct)
+    {
+        DateTime now = DateTime.UtcNow;
+
+        int changed = await db.ChatMessages
+            .Where(m => m.AdId == thread.Ad.Id && m.SenderId == thread.Partner.Id && m.ReceiverId == thread.Me.Id && m.ReadAtUtc == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(m => m.ReadAtUtc, now), ct);
+
+        if (changed > 0)
+        {
+            await hub.Clients.Users(thread.Me.Id, thread.Partner.Id).MessagesRead(new MessagesReadEvent(thread.Ad.Id, thread.Me.UserName, now));
+        }
+    }
+
+    // Messages are paged backwards: newest first, then "load older" with beforeId.
+    public async Task<(List<ChatMessageResponse> Messages, bool HasOlder)> GetMessagesAsync(
+        int adId, string userA, string userB, long? beforeId, int take, CancellationToken ct)
+    {
+        var page = await db.ChatMessages.AsNoTracking()
+            .Where(m => m.AdId == adId
+                        && ((m.SenderId == userA && m.ReceiverId == userB) || (m.SenderId == userB && m.ReceiverId == userA))
+                        && (beforeId == null || m.Id < beforeId))
+            .OrderByDescending(m => m.Id)
+            .Take(take + 1)
+            .Select(m => new ChatMessageResponse(m.Id, m.AdId, m.Sender.UserName!, m.Receiver.UserName!, m.Body, m.SentAtUtc, m.ReadAtUtc))
+            .ToListAsync(ct);
+
+        bool hasOlder = page.Count > take;
+
+        return (page.Take(take).Reverse().ToList(), hasOlder);
+    }
+
+    // The inbox is computed in SQL: one row per (ad, partner) with the last message id and unread count.
+    public async Task<PagedResult<ConversationResponse>> GetConversationsAsync(string meId, int page, int pageSize, CancellationToken ct)
+    {
+        var groups = db.ChatMessages.AsNoTracking()
+            .Where(m => m.SenderId == meId || m.ReceiverId == meId)
+            .GroupBy(m => new { m.AdId, PartnerId = m.SenderId == meId ? m.ReceiverId : m.SenderId })
+            .Select(g => new
+            {
+                g.Key.AdId,
+                g.Key.PartnerId,
+                LastId = g.Max(m => m.Id),
+                Unread = g.Count(m => m.ReceiverId == meId && m.ReadAtUtc == null),
+            });
+
+        int total = await groups.CountAsync(ct);
+
+        var rows = await groups.OrderByDescending(g => g.LastId).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+
+        var lastIds = rows.Select(r => r.LastId).ToList();
+        var lastMessages = await db.ChatMessages.AsNoTracking()
+            .Where(m => lastIds.Contains(m.Id))
+            .Select(m => new { m.Id, m.Body, m.SentAtUtc, m.SenderId })
+            .ToDictionaryAsync(m => m.Id, ct);
+
+        var adIds = rows.Select(r => r.AdId).Distinct().ToList();
+        var ads = await db.Ads.AsNoTracking()
+            .Where(a => adIds.Contains(a.Id))
+            .Select(a => new { a.Id, a.Title, ImageKey = a.Images.OrderBy(i => i.SortOrder).Select(i => i.StorageKey).FirstOrDefault() })
+            .ToDictionaryAsync(a => a.Id, ct);
+
+        var partnerIds = rows.Select(r => r.PartnerId).Distinct().ToList();
+        var partners = await db.Users.AsNoTracking()
+            .Where(u => partnerIds.Contains(u.Id))
+            .Select(u => new { u.Id, u.UserName, u.AvatarKey })
+            .ToDictionaryAsync(u => u.Id, ct);
+
+        var items = rows.Select(r =>
+        {
+            var last = lastMessages[r.LastId];
+            var ad = ads[r.AdId];
+            var partner = partners[r.PartnerId];
+
+            return new ConversationResponse(
+                r.AdId, ad.Title, ad.ImageKey is null ? null : storage.GetUrl(ad.ImageKey),
+                partner.UserName!, partner.AvatarKey is null ? null : storage.GetUrl(partner.AvatarKey),
+                last.Body, last.SenderId == meId, last.SentAtUtc, r.Unread);
+        }).ToList();
+
+        return new PagedResult<ConversationResponse>(items, page, pageSize, total);
+    }
+
+    public Task<int> GetUnreadCountAsync(string meId, CancellationToken ct) =>
+        db.ChatMessages.CountAsync(m => m.ReceiverId == meId && m.ReadAtUtc == null, ct);
+
+    public string? Url(string? key) => key is null ? null : storage.GetUrl(key);
+}

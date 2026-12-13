@@ -17,9 +17,6 @@
 [Ll]og/
 [Ll]ogs/
 
-**/wwwroot/uploads/
-**/wwwroot/seed-fallback/
-**/wwwroot/seed-fallback/**
 
 
 # User-specific files
@@ -384,4 +381,10 @@ FodyWeavers.xsd
 # Custom
 *.env
 !.env.example
-!Marketplace/.env.example
+
+# New API: uploaded pictures (local file storage)
+api/src/Marketplace.Api/uploads/
+
+# Web app build output
+web/dist/
+web/.tanstack/

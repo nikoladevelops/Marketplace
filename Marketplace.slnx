@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/api/" />
+  <Folder Name="/api/src/">
+    <Project Path="api/src/Marketplace.Api/Marketplace.Api.csproj" />
+  </Folder>
+  <Folder Name="/api/tests/">
+    <Project Path="api/tests/Marketplace.Api.IntegrationTests/Marketplace.Api.IntegrationTests.csproj" />
+  </Folder>
+</Solution>

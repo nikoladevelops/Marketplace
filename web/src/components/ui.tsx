@@ -1,0 +1,232 @@
+import { twMerge } from 'tailwind-merge';
+import {
+  useEffect,
+  useRef,
+  type ButtonHTMLAttributes,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
+  type TextareaHTMLAttributes,
+} from 'react';
+
+// Joins class names; when two Tailwind classes conflict (w-full vs w-auto) the later one wins.
+export const cn = (...classes: (string | false | null | undefined)[]) =>
+  twMerge(classes.filter(Boolean).join(' '));
+
+type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
+
+const variants: Record<Variant, string> = {
+  primary: 'bg-brand-600 text-white hover:bg-brand-700 shadow-sm',
+  secondary: 'bg-white text-ink ring-1 ring-slate-200 hover:bg-slate-50 shadow-sm',
+  ghost: 'text-ink hover:bg-slate-100',
+  danger: 'bg-red-600 text-white hover:bg-red-700 shadow-sm',
+};
+
+export function Button({
+  variant = 'primary',
+  size = 'md',
+  loading,
+  className,
+  children,
+  disabled,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: Variant;
+  size?: 'sm' | 'md';
+  loading?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      {...props}
+      disabled={disabled || loading}
+      className={cn(
+        'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500',
+        size === 'sm' ? 'px-3 py-1.5 text-sm' : 'px-4 py-2 text-sm',
+        variants[variant],
+        className,
+      )}
+    >
+      {loading && <Spinner className="size-4" />}
+      {children}
+    </button>
+  );
+}
+
+const fieldClass =
+  'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:bg-slate-50';
+
+export const Input = ({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) => (
+  <input {...props} className={cn(fieldClass, className)} />
+);
+
+export const Textarea = ({ className, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) => (
+  <textarea {...props} className={cn(fieldClass, 'min-h-28', className)} />
+);
+
+export const Select = ({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) => (
+  <select {...props} className={cn(fieldClass, 'pr-8', className)} />
+);
+
+// Label + control + error/hint line.
+export function Field({
+  label,
+  error,
+  hint,
+  children,
+}: {
+  label: string;
+  error?: string;
+  hint?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <label className="block space-y-1.5">
+      <span className="text-sm font-medium text-ink">{label}</span>
+      {children}
+      {error ? (
+        <span className="block text-sm text-red-600">{error}</span>
+      ) : hint ? (
+        <span className="block text-xs text-muted">{hint}</span>
+      ) : null}
+    </label>
+  );
+}
+
+export const Card = ({ className, children }: { className?: string; children: ReactNode }) => (
+  <div className={cn('rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200/70', className)}>
+    {children}
+  </div>
+);
+
+export const Badge = ({ className, children }: { className?: string; children: ReactNode }) => (
+  <span
+    className={cn(
+      'inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700',
+      className,
+    )}
+  >
+    {children}
+  </span>
+);
+
+export const Spinner = ({ className }: { className?: string }) => (
+  <svg
+    className={cn('animate-spin text-current', className ?? 'size-6')}
+    viewBox="0 0 24 24"
+    fill="none"
+    aria-hidden
+  >
+    <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" opacity="0.25" />
+    <path
+      d="M22 12a10 10 0 0 0-10-10"
+      stroke="currentColor"
+      strokeWidth="3"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+export const PageSpinner = () => (
+  <div className="flex justify-center py-24 text-brand-600">
+    <Spinner className="size-8" />
+  </div>
+);
+
+export const ErrorBox = ({ children }: { children: ReactNode }) => (
+  <div
+    role="alert"
+    className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700 ring-1 ring-red-200"
+  >
+    {children}
+  </div>
+);
+
+export const Notice = ({ children }: { children: ReactNode }) => (
+  <div className="rounded-lg bg-brand-50 px-4 py-3 text-sm text-brand-800 ring-1 ring-brand-200">
+    {children}
+  </div>
+);
+
+export function EmptyState({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div className="rounded-2xl border-2 border-dashed border-slate-200 px-6 py-14 text-center">
+      <p className="font-medium text-ink">{title}</p>
+      {children && <div className="mt-2 text-sm text-muted">{children}</div>}
+    </div>
+  );
+}
+
+// Native <dialog>: focus trapping and Escape-to-close come for free.
+export function Modal({
+  open,
+  onClose,
+  title,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+
+  return (
+    <dialog
+      ref={ref}
+      onClose={onClose}
+      onClick={(e) => e.target === ref.current && onClose()}
+      className="m-auto w-[min(36rem,calc(100vw-2rem))] rounded-2xl p-0 shadow-xl backdrop:bg-slate-900/40"
+    >
+      <div className="p-6">
+        <div className="mb-4 flex items-start justify-between gap-4">
+          <h2 className="text-lg font-semibold">{title}</h2>
+          <button
+            onClick={onClose}
+            className="rounded-md p-1 text-muted hover:bg-slate-100"
+            aria-label="Close"
+          >
+            ✕
+          </button>
+        </div>
+        {open && children}
+      </div>
+    </dialog>
+  );
+}
+
+export function Avatar({
+  url,
+  name,
+  size = 40,
+}: {
+  url?: string | null;
+  name: string;
+  size?: number;
+}) {
+  return url ? (
+    <img
+      src={url}
+      alt=""
+      width={size}
+      height={size}
+      className="shrink-0 rounded-full object-cover"
+      style={{ width: size, height: size }}
+    />
+  ) : (
+    <span
+      aria-hidden
+      className="inline-flex shrink-0 items-center justify-center rounded-full bg-brand-100 font-semibold uppercase text-brand-800"
+      style={{ width: size, height: size, fontSize: size * 0.4 }}
+    >
+      {name.slice(0, 1)}
+    </span>
+  );
+}

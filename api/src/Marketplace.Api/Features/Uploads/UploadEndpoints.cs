@@ -1,0 +1,66 @@
+using Marketplace.Api.Domain;
+using Marketplace.Api.Infrastructure.Auth;
+using Marketplace.Api.Infrastructure.Database;
+using Marketplace.Api.Infrastructure.Storage;
+using Marketplace.Api.Features.Common;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.EntityFrameworkCore;
+
+namespace Marketplace.Api.Features.Uploads;
+
+public sealed record UploadedImageResponse(Guid Id, string Url);
+
+// Step 1 of creating an ad: upload each picture, get an id back, then send the ids with the ad.
+// Uploads that never get attached to an ad are deleted after a day by OrphanImageCleanup.
+public static class UploadEndpoints
+{
+    // Stops one account from filling the disk with unattached uploads.
+    public const int MaxPendingUploadsPerUser = 20;
+
+    public static void MapUploadEndpoints(this IEndpointRouteBuilder app)
+    {
+        app.MapPost("/api/uploads/images", UploadAsync).WithName("UploadImage")
+            .WithTags("Uploads")
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimits.Uploads)
+            // Cookie sessions use SameSite=Lax, so other sites cannot POST here with the user's cookie.
+            .DisableAntiforgery();
+    }
+
+    private static async Task<Results<Created<UploadedImageResponse>, ValidationProblem, ProblemHttpResult>> UploadAsync(
+        IFormFile file, HttpContext http, AppDbContext db, IFileStorage storage, CancellationToken ct)
+    {
+        string userId = http.User.GetUserId();
+
+        int pending = await db.AdImages.CountAsync(i => i.OwnerId == userId && i.AdId == null, ct);
+
+        if (pending >= MaxPendingUploadsPerUser)
+        {
+            return TypedResults.Problem(statusCode: 409, title: "Conflict",
+                detail: "Too many unused uploads. Finish or cancel the ad you are creating first.",
+                extensions: new Dictionary<string, object?> { ["code"] = "too_many_pending_uploads" });
+        }
+
+        var (image, error) = await ImageValidator.ReadAsync(file, ct);
+
+        if (image is null)
+        {
+            return TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["file"] = [error!] });
+        }
+
+        string key = await storage.SaveAsync(new MemoryStream(image.Bytes), "ads", image.Kind.Extension, ct);
+
+        var entity = new AdImage
+        {
+            OwnerId = userId,
+            StorageKey = key,
+            ContentType = image.Kind.ContentType,
+            SizeBytes = image.Bytes.Length,
+        };
+
+        db.AdImages.Add(entity);
+        await db.SaveChangesAsync(ct);
+
+        return TypedResults.Created(storage.GetUrl(key), new UploadedImageResponse(entity.Id, storage.GetUrl(key)));
+    }
+}
