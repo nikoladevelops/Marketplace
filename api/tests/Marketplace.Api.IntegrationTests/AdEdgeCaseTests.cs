@@ -76,6 +76,7 @@ public sealed class AdEdgeCaseTests(ApiFactory factory) : IClassFixture<ApiFacto
     [InlineData("Order now on scam-shop.com, delivery included.")]
     [InlineData("Message me on t.me/cheapdeals for a discount.")]
     [InlineData("Short link bit.ly/x9k2 has all the details.")]
+    [InlineData("Още снимки на магазин.бг, пишете ми.")]
     public async Task Links_are_not_allowed_in_ads(string description)
     {
         TestUser seller = await factory.CreateUserAsync();

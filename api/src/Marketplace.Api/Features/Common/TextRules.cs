@@ -60,7 +60,7 @@ public static partial class TextRules
     private static partial Regex Handle();
 
     [GeneratedRegex(
-        @"(https?://|www\.)\S+|\b[\p{L}\p{N}-]+(\.[\p{L}\p{N}-]+)*\.(com|net|org|info|biz|io|co|me|ly|gl|gg|to|cc|link|site|online|shop|store|xyz|top|club|app|dev|eu|bg|ru|de|uk|us|tk|ml)\b(/\S*)?",
+        @"(https?://|www\.)\S+|\b[\p{L}\p{N}-]+(\.[\p{L}\p{N}-]+)*\.(com|net|org|info|biz|io|co|me|ly|gl|gg|to|cc|link|site|online|shop|store|xyz|top|club|app|dev|eu|bg|бг|ru|de|uk|us|tk|ml)\b(/\S*)?",
         RegexOptions.IgnoreCase)]
     private static partial Regex Link();
 

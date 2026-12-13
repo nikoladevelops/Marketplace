@@ -163,19 +163,19 @@ public static class ProfileEndpoints
 
         if (request.ShowPhone && phone is null)
         {
-            return TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["phoneNumber"] = ["Add a phone number to show it."] });
+            return Problems.Validation("phoneNumber", "Add a phone number to show it.");
         }
 
         if (phone is not null && !PhoneNumbers.IsValid(phone))
         {
-            return TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["phoneNumber"] = ["Use 8 to 15 digits, without spaces or symbols."] });
+            return Problems.Validation("phoneNumber", "Use 8 to 15 digits, without spaces or symbols.");
         }
 
         string description = TextRules.Clean(request.Description);
 
         if (TextRules.ContainsLink(description))
         {
-            return TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["description"] = ["Links are not allowed in profiles."] });
+            return Problems.Validation("description", "Links are not allowed in profiles.");
         }
 
         AppUser user = await db.Users.FirstAsync(u => u.Id == http.User.GetUserId(), ct);
@@ -195,7 +195,7 @@ public static class ProfileEndpoints
 
         if (jpeg is null)
         {
-            return TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["file"] = [error!] });
+            return Problems.Validation("file", error!);
         }
 
         AppUser user = await db.Users.FirstAsync(u => u.Id == http.User.GetUserId(), ct);

@@ -2,6 +2,7 @@ using Marketplace.Api.Domain;
 using Marketplace.Api.Features.Common;
 using Marketplace.Api.Infrastructure.Auth;
 using Marketplace.Api.Infrastructure.Database;
+using Marketplace.Api.Infrastructure.Localization;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
 
@@ -55,7 +56,7 @@ public static class ChatEndpoints
         }
 
         var (blockedByMe, hasBlockedMe) = await chat.GetBlocksAsync(meId, thread.Partner.Id, ct);
-        string? cannotSendReason = await chat.CanSendAsync(thread, ct);
+        string? cannotSendReason = await chat.CanSendAsync(thread, ct) is { } reason ? http.Translate(reason) : null;
         bool canSend = cannotSendReason is null;
         bool reported = await db.ChatReports.AnyAsync(r => r.ReporterId == meId && r.AdId == adId && r.ReportedUserId == thread.Partner.Id, ct);
         bool canReport = !reported && !thread.Partner.IsAdmin && await chat.PartnerHasWrittenAsync(thread, ct);
@@ -108,7 +109,7 @@ public static class ChatEndpoints
             return Problems.Validation("phoneNumber", "Add a valid phone number to your profile first.");
         }
 
-        var (message, error) = await chat.SendAsync(meId, adId, partnerUserName, $"📞 My phone number: {phone}", ct);
+        var (message, error) = await chat.SendAsync(meId, adId, partnerUserName, http.Translate($"📞 My phone number: {phone}"), ct);
 
         return message is null ? error! : TypedResults.Ok(message);
     }

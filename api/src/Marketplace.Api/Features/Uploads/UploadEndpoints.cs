@@ -37,16 +37,14 @@ public static class UploadEndpoints
 
         if (pending >= MaxPendingUploadsPerUser)
         {
-            return TypedResults.Problem(statusCode: 409, title: "Conflict",
-                detail: "Too many unused uploads. Finish or cancel the ad you are creating first.",
-                extensions: new Dictionary<string, object?> { ["code"] = "too_many_pending_uploads" });
+            return Problems.Conflict("too_many_pending_uploads", "Too many unused uploads. Finish or cancel the ad you are creating first.");
         }
 
         var (jpeg, error) = await ImageProcessor.ReadAsync(file, ImageProcessor.AdPhotoSide, ct);
 
         if (jpeg is null)
         {
-            return TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["file"] = [error!] });
+            return Problems.Validation("file", error!);
         }
 
         string key = await storage.SaveAsync(new MemoryStream(jpeg), "ads", ImageProcessor.Extension, ct);

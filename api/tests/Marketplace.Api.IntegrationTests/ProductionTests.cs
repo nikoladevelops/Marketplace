@@ -33,6 +33,39 @@ public sealed class ProductionTests(ProductionApiFactory factory) : IClassFixtur
     }
 }
 
+public sealed class BehindProxyFactory : ApiFactory
+{
+    protected override string Environment => "Production";
+
+    protected override void AddSettings(IDictionary<string, string?> settings) =>
+        settings["ReverseProxy:TrustedNetworks:0"] = "172.31.240.0/24";
+}
+
+// The Docker setup puts Caddy in front of the API. On a real domain Caddy serves HTTPS and tells the
+// API so; on "http://192.168.1.20:8080" in a home network a Secure cookie would never be sent back,
+// and signing in would silently fail.
+public sealed class BehindProxyTests(BehindProxyFactory factory) : IClassFixture<BehindProxyFactory>
+{
+    [Theory]
+    [InlineData("https", true)]
+    [InlineData("http", false)]
+    public async Task Behind_the_trusted_proxy_the_cookie_follows_the_scheme_the_browser_used(string scheme, bool secure)
+    {
+        TestUser user = await factory.CreateUserAsync();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/login?useCookies=true")
+        {
+            Content = JsonContent.Create(new { login = user.UserName, password = ApiFactory.Password }),
+        };
+        request.Headers.Add("X-Forwarded-Proto", scheme);
+
+        var login = await factory.CreateClient().SendAsync(request);
+
+        login.StatusCode.ShouldBe(HttpStatusCode.OK);
+        string cookie = login.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("marketplace_session=", StringComparison.Ordinal));
+        cookie.Contains("secure", StringComparison.OrdinalIgnoreCase).ShouldBe(secure);
+    }
+}
+
 public sealed class EncryptedKeysFactory : ApiFactory
 {
     public string CertificatePath { get; } = Path.Combine(Path.GetTempPath(), $"marketplace-keys-{Guid.NewGuid():N}.pfx");

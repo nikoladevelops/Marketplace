@@ -7,6 +7,13 @@ public sealed class FakeChatClient : IChatClient
 {
     public string NextResponse { get; set; } = """{"title":"Red bicycle","description":"A red city bicycle in good condition with a basket.","category":"Sports & Outdoors"}""";
     public List<ChatMessage> LastMessages { get; } = [];
+
+    // Answers for the next calls, in order (a Bulgarian draft asks twice: describe, then translate).
+    // When empty, every call gets NextResponse.
+    public Queue<string> Responses { get; } = new();
+
+    // The system instructions of every call since the last Reset.
+    public List<string> Instructions { get; } = [];
     public ChatOptions? LastOptions { get; private set; }
 
     // Runs before the answer: lets a test make the model slow, hang or fail.
@@ -18,13 +25,15 @@ public sealed class FakeChatClient : IChatClient
         LastMessages.Clear();
         LastMessages.AddRange(messages);
         LastOptions = options;
+        Instructions.Add(LastMessages[0].Text);
+        string answer = Responses.Count > 0 ? Responses.Dequeue() : NextResponse;
 
         if (BeforeAnswer is not null)
         {
             await BeforeAnswer(cancellationToken);
         }
 
-        return new ChatResponse(new ChatMessage(ChatRole.Assistant, NextResponse));
+        return new ChatResponse(new ChatMessage(ChatRole.Assistant, answer));
     }
 
     public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>

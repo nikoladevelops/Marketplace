@@ -17,6 +17,9 @@ public static class Commands
 
           dotnet run                                     Start the API
           dotnet run -- help                             Show this help
+          dotnet run -- setup                            Update the database schema. With Seed:DevUsers=true also
+                                                         create the test accounts and, if there are no ads yet,
+                                                         Seed:DemoAds demo ads. docker compose runs this first.
 
           dotnet run -- seed:demo [--count 30] [--user name]
                                                          Demo users + ads with photos (count 1..200).
@@ -33,7 +36,7 @@ public static class Commands
         """;
 
     private static readonly string[] Names =
-        ["help", "--help", "seed:demo", "seed-demo", "user:create", "user:give-role", "user:remove-role", "user:list", "db:reset"];
+        ["help", "--help", "setup", "seed:demo", "seed-demo", "user:create", "user:give-role", "user:remove-role", "user:list", "db:reset"];
 
     // True when the first argument is a command (the API then must not start).
     public static bool IsCommand(string[] args) => args.Length > 0 && Names.Contains(args[0], StringComparer.OrdinalIgnoreCase);
@@ -62,6 +65,7 @@ public static class Commands
 
             return command switch
             {
+                "setup" => await SetupAsync(app, services),
                 "seed:demo" or "seed-demo" => await SeedDemoAsync(services, args),
                 "user:create" => await CreateUserAsync(app, services, args),
                 "user:give-role" => await ChangeRoleAsync(services, args, add: true),
@@ -74,6 +78,36 @@ public static class Commands
         {
             return Fail(ex.Message);
         }
+    }
+
+    // The schema is already up to date at this point (see RunAsync). Safe to run again: existing
+    // accounts are kept, and demo ads are only added to an empty marketplace.
+    private static async Task<int> SetupAsync(WebApplication app, IServiceProvider services)
+    {
+        if (!app.Configuration.GetValue<bool>("Seed:DevUsers"))
+        {
+            Console.WriteLine("The database is up to date. Demo data is off.");
+            return 0;
+        }
+
+        if (app.Environment.IsProduction())
+        {
+            Console.WriteLine("WARNING: creating test accounts with a known password. Set DEMO_DATA=false on a real server.");
+        }
+
+        var seeder = services.GetRequiredService<DevSeeder>();
+        await seeder.SeedUsersAsync();
+
+        int demoAds = Math.Clamp(app.Configuration.GetValue("Seed:DemoAds", 30), 0, 200);
+
+        if (demoAds > 0 && !await services.GetRequiredService<AppDbContext>().Ads.AnyAsync())
+        {
+            Console.WriteLine($"Adding {demoAds} demo ads with photos. This takes a minute the first time.");
+            await seeder.SeedDemoAdsAsync(demoAds, null, CancellationToken.None);
+        }
+
+        Console.WriteLine("Setup done.");
+        return 0;
     }
 
     private static async Task<int> SeedDemoAsync(IServiceProvider services, string[] args)

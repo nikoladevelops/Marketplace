@@ -70,3 +70,22 @@ public class SeedingTests(OfflineSeedFactory api) : IClassFixture<OfflineSeedFac
         created.ShouldBe(Roles.SellerMaxAds);
     }
 }
+
+// The demo catalog is hand-picked (keyword searches on Wikimedia returned unsuitable photos), so a
+// typo or a copy-paste slip would only show up when someone runs the setup. Checked here instead.
+public sealed class DemoCatalogTests
+{
+    [Fact]
+    public void Every_item_fits_the_ad_rules_and_no_photo_is_used_twice()
+    {
+        var items = DevSeeder.Catalog.SelectMany(c => c.Items).ToArray();
+        string[] photos = items.SelectMany(i => i.Photos).ToArray();
+
+        photos.ShouldBeUnique();
+        items.Select(i => i.Title).ShouldBeUnique();
+        items.ShouldAllBe(i => i.Title.Length >= Ad.TitleMin && i.Title.Length <= Ad.TitleMax);
+        items.ShouldAllBe(i => i.Photos.Length >= 1 && i.Photos.Length <= Ad.MaxImages);
+        photos.ShouldAllBe(p => !p.Contains('/') && !p.StartsWith("File:"), "plain Commons file names, not URLs");
+        DevSeeder.Catalog.ShouldAllBe(c => c.Min > 0 && c.Min < c.Max && c.Items.Length > 0);
+    }
+}

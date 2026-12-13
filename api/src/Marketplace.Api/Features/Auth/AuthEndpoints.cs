@@ -133,12 +133,10 @@ public static class AuthEndpoints
     }
 
     private static IResult ChallengeRequired() =>
-        TypedResults.Problem(statusCode: 428, title: "Precondition Required", detail: "Please complete the security check and try again.",
-            extensions: new Dictionary<string, object?> { ["code"] = "challenge_required" });
+        Problems.Of(428, "challenge_required", "Please complete the security check and try again.");
 
     private static IResult InvalidLogin() =>
-        TypedResults.Problem(statusCode: 401, title: "Unauthorized", detail: "Wrong user name or password.",
-            extensions: new Dictionary<string, object?> { ["code"] = "invalid_credentials" });
+        Problems.Of(401, "invalid_credentials", "Wrong user name or password.");
 
     // Same logic as Identity's built-in /refresh: the refresh token is only accepted while the
     // user's security stamp is unchanged, so a ban or password change also kills refresh tokens.

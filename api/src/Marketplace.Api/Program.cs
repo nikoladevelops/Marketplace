@@ -15,6 +15,7 @@ using Marketplace.Api.Features.Uploads;
 using Marketplace.Api.Infrastructure.Auth;
 using Marketplace.Api.Infrastructure.Cli;
 using Marketplace.Api.Infrastructure.Database;
+using Marketplace.Api.Infrastructure.Localization;
 using Marketplace.Api.Infrastructure.Seeding;
 using Marketplace.Api.Infrastructure.Storage;
 using Microsoft.AspNetCore.Authentication.BearerToken;
@@ -28,6 +29,23 @@ using Microsoft.Extensions.FileProviders;
 using Npgsql;
 using OpenAI;
 using Scalar.AspNetCore;
+
+// "dotnet Marketplace.Api.dll healthcheck": Docker runs this inside the container to ask the running
+// API whether it is healthy (the runtime image has no curl).
+if (args is ["healthcheck"])
+{
+    string port = Environment.GetEnvironmentVariable("ASPNETCORE_HTTP_PORTS")?.Split(';')[0] ?? "8080";
+    using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+
+    try
+    {
+        return (await http.GetAsync($"http://localhost:{port}/health")).IsSuccessStatusCode ? 0 : 1;
+    }
+    catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+    {
+        return 1;
+    }
+}
 
 // Optional git-ignored .env file at the repository root (see .env.example).
 // NoClobber: real environment variables win over the file.
@@ -47,7 +65,9 @@ string connectionString = builder.Configuration.GetConnectionString("Marketplace
 var connection = new NpgsqlConnectionStringBuilder(connectionString);
 connection.Options = $"{connection.Options} -c pg_trgm.word_similarity_threshold={AdQueries.FuzzyThreshold.ToString(CultureInfo.InvariantCulture)}".Trim();
 
-builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connection.ConnectionString));
+// Pooled: contexts are reset and reused instead of created for every request.
+builder.Services.AddDbContextPool<AppDbContext>(options => options.UseNpgsql(connection.ConnectionString));
+builder.Services.AddMemoryCache();
 builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>();
 
 // The keys that sign login cookies, tokens and challenges are stored in Postgres, so sessions survive
@@ -63,7 +83,8 @@ if (!string.IsNullOrWhiteSpace(keyCertificatePath))
 }
 
 // ---------- HTTP basics ----------
-builder.Services.AddProblemDetails();
+// Every error response passes through here, so its messages can be translated (Accept-Language: bg).
+builder.Services.AddProblemDetails(o => o.CustomizeProblemDetails = ctx => Translations.Apply(ctx.ProblemDetails, ctx.HttpContext));
 builder.Services.AddValidation();
 builder.Services.ConfigureHttpJsonOptions(o =>
 {
@@ -114,8 +135,12 @@ builder.Services.ConfigureApplicationCookie(o =>
     o.Cookie.Name = "marketplace_session";
     o.Cookie.HttpOnly = true;                       // JavaScript cannot read it (XSS cannot steal it)
     o.Cookie.SameSite = SameSiteMode.Lax;           // other sites cannot send it with POST/PUT/DELETE (CSRF)
-    // Production runs behind HTTPS: the cookie must never travel over plain HTTP.
-    o.Cookie.SecurePolicy = builder.Environment.IsProduction() ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
+    // Secure = only sent over HTTPS. Behind our own proxy the cookie follows the scheme the browser
+    // really used (the proxy says so, and on a real domain Caddy sends everyone to HTTPS). In
+    // production without a known proxy, it is always Secure.
+    o.Cookie.SecurePolicy = builder.Environment.IsProduction() && trustedProxyNetworks.Length == 0
+        ? CookieSecurePolicy.Always
+        : CookieSecurePolicy.SameAsRequest;
     o.ExpireTimeSpan = TimeSpan.FromDays(14);
     o.SlidingExpiration = true;
 
@@ -167,7 +192,7 @@ if (ai.IsConfigured)
     builder.Services.AddChatClient(new OpenAI.Chat.ChatClient(
             ai.Model,
             new ApiKeyCredential(string.IsNullOrWhiteSpace(ai.ApiKey) ? "not-needed" : ai.ApiKey),
-            new OpenAIClientOptions { Endpoint = new Uri(ai.Endpoint!), NetworkTimeout = TimeSpan.FromMinutes(2) })
+            new OpenAIClientOptions { Endpoint = ai.EndpointUri, NetworkTimeout = TimeSpan.FromMinutes(2) })
         .AsIChatClient());
     builder.Services.AddScoped<ListingDraftGenerator>();
     builder.Services.AddSingleton<AiConcurrency>();

@@ -2,6 +2,7 @@ using Marketplace.Api.Domain;
 using Marketplace.Api.Infrastructure.Database;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 
 namespace Marketplace.Api.Infrastructure.Auth;
@@ -15,11 +16,21 @@ namespace Marketplace.Api.Infrastructure.Auth;
 //                                             "log out everywhere" all rotate the stamp)
 // A ban or role change therefore takes effect immediately instead of after token expiry.
 // Already open chat connections are closed by UserSessions.
+//
+// The answer is cached for a short time, so a busy user costs one query per 30 seconds instead of
+// one per request. Everything that ends sessions goes through UserSessions, which drops the cached
+// answer at once. (The cache is per API instance, like the chat connections.)
 public sealed class SessionValidationMiddleware(RequestDelegate next)
 {
     public const string BannedErrorCode = "account_banned";
 
-    public async Task InvokeAsync(HttpContext context, AppDbContext db, IOptions<IdentityOptions> identityOptions)
+    private static readonly TimeSpan CacheTime = TimeSpan.FromSeconds(30);
+
+    private sealed record Account(AccountStatus Status, string? SecurityStamp);
+
+    public static string CacheKey(string userId) => $"session:{userId}";
+
+    public async Task InvokeAsync(HttpContext context, AppDbContext db, IMemoryCache cache, IOptions<IdentityOptions> identityOptions)
     {
         string? userId = context.User.FindUserId();
 
@@ -29,11 +40,14 @@ public sealed class SessionValidationMiddleware(RequestDelegate next)
             return;
         }
 
-        var account = await db.Users
-            .AsNoTracking()
-            .Where(u => u.Id == userId)
-            .Select(u => new { u.Status, u.SecurityStamp })
-            .FirstOrDefaultAsync(context.RequestAborted);
+        Account? account = await cache.GetOrCreateAsync(CacheKey(userId), entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = CacheTime;
+            return db.Users.AsNoTracking()
+                .Where(u => u.Id == userId)
+                .Select(u => new Account(u.Status, u.SecurityStamp))
+                .FirstOrDefaultAsync(context.RequestAborted);
+        });
 
         string? stampInToken = context.User.FindFirst(identityOptions.Value.ClaimsIdentity.SecurityStampClaimType)?.Value;
 
