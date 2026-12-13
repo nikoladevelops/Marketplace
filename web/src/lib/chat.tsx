@@ -4,7 +4,7 @@ import {
   LogLevel,
   type HubConnection,
 } from '@microsoft/signalr';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import {
@@ -17,6 +17,24 @@ import { currentUserQuery, useCurrentUser } from './auth';
 
 // Hub-only payload (SignalR events are not part of the OpenAPI document).
 type MessagesReadEvent = { adId: number; readerUserName: string; readAtUtc: string };
+
+// Appends a message to the cached thread it belongs to (if that thread is loaded), once.
+// Used for messages pushed by the hub and for the answer to our own send request,
+// whichever arrives first.
+export function addMessageToThread(
+  queryClient: QueryClient,
+  message: ChatMessageResponse,
+  myUserName: string,
+) {
+  const partner =
+    message.senderUserName === myUserName ? message.receiverUserName : message.senderUserName;
+
+  queryClient.setQueryData<ThreadResponse>(getGetThreadQueryKey(message.adId, partner), (thread) =>
+    thread && !thread.messages.some((m) => m.id === message.id)
+      ? { ...thread, messages: [...thread.messages, message] }
+      : thread,
+  );
+}
 
 const ChatContext = createContext<HubConnection | null>(null);
 export const useChatConnection = () => useContext(ChatContext);
@@ -40,17 +58,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       .build();
 
     hub.on('MessageReceived', (message: ChatMessageResponse) => {
-      const partner =
-        message.senderUserName === user.userName
-          ? message.receiverUserName
-          : message.senderUserName;
-      const key = getGetThreadQueryKey(message.adId, partner);
-
-      queryClient.setQueryData<ThreadResponse>(key, (thread) =>
-        thread && !thread.messages.some((m) => m.id === message.id)
-          ? { ...thread, messages: [...thread.messages, message] }
-          : thread,
-      );
+      addMessageToThread(queryClient, message, user.userName);
       void queryClient.invalidateQueries({ queryKey: getGetConversationsQueryKey() });
       void queryClient.invalidateQueries({ queryKey: getGetUnreadCountQueryKey() });
     });

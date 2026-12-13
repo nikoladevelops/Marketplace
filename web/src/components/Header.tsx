@@ -1,10 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { logout } from '@/api/generated/endpoints/auth/auth';
 import { useGetUnreadCount } from '@/api/generated/endpoints/chat/chat';
 import { currentUserQuery, useCurrentUser } from '@/lib/auth';
-import { Avatar, Button } from './ui';
+import { Avatar, Button, Dropdown, cn, menuItemClass } from './ui';
 
 export function Header() {
   const { user, isAdmin } = useCurrentUser();
@@ -100,58 +100,38 @@ function UserMenu({
   isAdmin: boolean;
   onLogout: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    document.addEventListener('click', close);
-    return () => document.removeEventListener('click', close);
-  }, []);
-
-  const item = 'block w-full px-4 py-2 text-left text-sm hover:bg-slate-50';
-
   return (
-    <div ref={ref} className="relative">
-      <button
-        onClick={() => setOpen(!open)}
-        className="flex items-center rounded-full ring-brand-200 hover:ring-4"
-        aria-haspopup="menu"
-        aria-expanded={open}
-      >
-        <Avatar url={avatarUrl} name={userName} size={36} />
-      </button>
-      {open && (
-        <div
-          role="menu"
-          className="absolute right-0 mt-2 w-52 overflow-hidden rounded-xl bg-white py-1 shadow-lg ring-1 ring-slate-200"
-          onClick={() => setOpen(false)}
-        >
-          <p className="border-b border-slate-100 px-4 py-2 text-xs text-muted">
-            Signed in as <span className="font-medium text-ink">{userName}</span>
-          </p>
-          <Link to="/users/$userName" params={{ userName }} className={item}>
-            My ads
-          </Link>
-          <Link to="/ads/new" className={item}>
-            Sell something
-          </Link>
-          <Link to="/messages" className={item}>
-            Messages
-          </Link>
-          <Link to="/settings" className={item}>
-            Settings
-          </Link>
-          {isAdmin && (
-            <Link to="/admin" search={{ tab: 'users' }} className={item}>
-              Admin panel
-            </Link>
-          )}
-          <button onClick={onLogout} className={`${item} border-t border-slate-100 text-red-600`}>
-            Sign out
-          </button>
-        </div>
+    <Dropdown
+      label="Account menu"
+      trigger={<Avatar url={avatarUrl} name={userName} size={36} />}
+      triggerClassName="flex items-center rounded-full ring-brand-200 hover:ring-4"
+    >
+      <p className="border-b border-slate-100 px-4 py-2 text-xs text-muted">
+        Signed in as <span className="font-medium text-ink">{userName}</span>
+      </p>
+      <Link to="/users/$userName" params={{ userName }} className={menuItemClass}>
+        My ads
+      </Link>
+      <Link to="/ads/new" className={menuItemClass}>
+        Sell something
+      </Link>
+      <Link to="/messages" className={menuItemClass}>
+        Messages
+      </Link>
+      <Link to="/settings" className={menuItemClass}>
+        Settings
+      </Link>
+      {isAdmin && (
+        <Link to="/admin" search={{ tab: 'users' }} className={menuItemClass}>
+          Admin panel
+        </Link>
       )}
-    </div>
+      <button
+        onClick={onLogout}
+        className={cn(menuItemClass, 'border-t border-slate-100 text-red-600')}
+      >
+        Sign out
+      </button>
+    </Dropdown>
   );
 }

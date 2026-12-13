@@ -1,0 +1,162 @@
+import { Link } from '@tanstack/react-router';
+import { useState, type FormEvent } from 'react';
+import { useAdminListUsers } from '@/api/generated/endpoints/admin/admin';
+import type { AdminUserResponse } from '@/api/generated/model';
+import { Pagination } from '@/components/Pagination';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  Modal,
+  PageSpinner,
+  Select,
+  cn,
+} from '@/components/ui';
+import { formatDate } from '@/lib/format';
+import { ManageUser } from './ManageUser';
+
+type UserFilter = 'all' | 'reported' | 'banned';
+
+export function UsersTab() {
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [role, setRole] = useState('');
+  const [filter, setFilter] = useState<UserFilter>('all');
+  const [page, setPage] = useState(1);
+  const [selected, setSelected] = useState<AdminUserResponse | null>(null);
+
+  const users = useAdminListUsers(
+    {
+      search: query || undefined,
+      role: role || undefined,
+      reported: filter === 'reported' || undefined,
+      banned: filter === 'banned' || undefined,
+      page,
+      pageSize: 20,
+    },
+    { query: { placeholderData: (previous) => previous } },
+  );
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    setPage(1);
+    setQuery(search.trim());
+  }
+
+  return (
+    <div className="space-y-4">
+      <Card className="py-4">
+        <form onSubmit={submit} className="flex flex-wrap items-center gap-3">
+          <Input
+            className="max-w-xs"
+            placeholder="User name or email"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <Select
+            className="w-auto"
+            value={role}
+            onChange={(e) => (setRole(e.target.value), setPage(1))}
+          >
+            <option value="">Any role</option>
+            <option>Seller</option>
+            <option>Premium</option>
+            <option>Admin</option>
+          </Select>
+          <Select
+            className="w-auto"
+            value={filter}
+            onChange={(e) => (setFilter(e.target.value as UserFilter), setPage(1))}
+          >
+            <option value="all">Everyone</option>
+            <option value="reported">With pending reports</option>
+            <option value="banned">Suspended</option>
+          </Select>
+          <Button type="submit" variant="secondary">
+            Search
+          </Button>
+        </form>
+      </Card>
+
+      {users.isPending ? (
+        <PageSpinner />
+      ) : users.data?.totalCount === 0 ? (
+        <EmptyState title="No users found" />
+      ) : (
+        <Card className="overflow-x-auto p-0">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-slate-200 bg-slate-50 text-xs text-muted uppercase">
+              <tr>
+                <th className="px-4 py-3">User</th>
+                <th className="px-4 py-3">Roles</th>
+                <th className="px-4 py-3">Ads</th>
+                <th className="px-4 py-3">Reports</th>
+                <th className="px-4 py-3">Blocked by</th>
+                <th className="px-4 py-3">Joined</th>
+                <th className="px-4 py-3" />
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {users.data?.items.map((u) => (
+                <tr key={u.id} className={cn(u.status === 'Banned' && 'bg-red-50/50')}>
+                  <td className="px-4 py-3">
+                    <Link
+                      to="/users/$userName"
+                      params={{ userName: u.userName }}
+                      className="font-medium hover:underline"
+                    >
+                      {u.userName}
+                    </Link>
+                    <p className="text-xs text-muted">{u.email}</p>
+                  </td>
+                  <td className="space-x-1 px-4 py-3">
+                    {u.roles.map((r) => (
+                      <Badge key={r}>{r}</Badge>
+                    ))}
+                    {u.status === 'Banned' && (
+                      <Badge className="bg-red-100 text-red-700">Suspended</Badge>
+                    )}
+                  </td>
+                  <td className="px-4 py-3">{u.adCount}</td>
+                  <td className="px-4 py-3">
+                    {u.reportCount}
+                    {u.pendingReportCount > 0 && (
+                      <span className="ml-1 text-xs font-semibold text-red-600">
+                        ({u.pendingReportCount} pending)
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3">{u.blockedByCount}</td>
+                  <td className="px-4 py-3 text-muted">{formatDate(u.createdAtUtc)}</td>
+                  <td className="px-4 py-3 text-right">
+                    <Button variant="secondary" size="sm" onClick={() => setSelected(u)}>
+                      Manage
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+      {users.data && (
+        <Pagination page={users.data.page} totalPages={users.data.totalPages} onChange={setPage} />
+      )}
+
+      <Modal
+        open={selected !== null}
+        onClose={() => setSelected(null)}
+        title={`Manage ${selected?.userName ?? ''}`}
+      >
+        {selected && (
+          <ManageUser
+            user={users.data?.items.find((u) => u.id === selected.id) ?? selected}
+            onDone={() => setSelected(null)}
+          />
+        )}
+      </Modal>
+    </div>
+  );
+}

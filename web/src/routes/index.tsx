@@ -7,7 +7,7 @@ import { getRecommendations } from '@/api/generated/endpoints/recommendations/re
 import { AdSort, type SearchAdsParams } from '@/api/generated/model';
 import { AdGrid, AdStrip } from '@/components/AdCard';
 import { Pagination } from '@/components/Pagination';
-import { Button, Card, EmptyState, ErrorBox, Input, Select, cn } from '@/components/ui';
+import { Button, Card, EmptyState, ErrorBox, Field, Input, Select, cn } from '@/components/ui';
 import { useRecentlyViewed } from '@/lib/recentlyViewed';
 
 type HomeSearch = Omit<SearchAdsParams, 'pageSize'>;
@@ -186,14 +186,13 @@ function Filters({
     <Card className="space-y-4 lg:sticky lg:top-20">
       <form onSubmit={apply} className="space-y-4">
         <h2 className="font-semibold">Filters</h2>
-        <label className="block space-y-1.5">
-          <span className="text-sm font-medium">Location</span>
+        <Field label="Location">
           <Input
             value={location}
             onChange={(e) => setLocation(e.target.value)}
             placeholder="e.g. Sofia"
           />
-        </label>
+        </Field>
         <div className="space-y-1.5">
           <span className="text-sm font-medium">Price (EUR)</span>
           <div className="flex items-center gap-2">

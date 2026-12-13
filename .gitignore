@@ -388,3 +388,4 @@ api/src/Marketplace.Api/uploads/
 # Web app build output
 web/dist/
 web/.tanstack/
+web/*.tsbuildinfo

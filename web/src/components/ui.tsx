@@ -2,6 +2,7 @@ import { twMerge } from 'tailwind-merge';
 import {
   useEffect,
   useRef,
+  useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
@@ -228,5 +229,56 @@ export function Avatar({
     >
       {name.slice(0, 1)}
     </span>
+  );
+}
+
+export const menuItemClass =
+  'block w-full px-4 py-2 text-left text-sm hover:bg-slate-50 disabled:opacity-50 disabled:hover:bg-transparent';
+
+// A button that opens a small menu below it. Clicking an item or anywhere outside closes it.
+export function Dropdown({
+  label,
+  trigger,
+  triggerClassName,
+  children,
+}: {
+  label: string;
+  trigger: ReactNode;
+  triggerClassName?: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const closeOnOutsideClick = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('click', closeOnOutsideClick);
+    return () => document.removeEventListener('click', closeOnOutsideClick);
+  }, [open]);
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        onClick={() => setOpen(!open)}
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className={triggerClassName}
+      >
+        {trigger}
+      </button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 z-10 mt-2 w-56 overflow-hidden rounded-xl bg-white py-1 shadow-lg ring-1 ring-slate-200"
+          onClick={() => setOpen(false)}
+        >
+          {children}
+        </div>
+      )}
+    </div>
   );
 }
