@@ -7,13 +7,15 @@ import { ArrowButton, cn } from './ui';
 // The photos of an ad: one large photo, thumbnails below. Clicking the photo opens it full screen with zoom.
 export function ImageGallery({ images, title }: { images: AdImageResponse[]; title: string }) {
   const { t } = useTranslation();
-  const [index, setIndex] = useState(0);
+  const [chosen, setIndex] = useState(0);
   const [zoomed, setZoomed] = useState(false);
+  // The ad can come back with fewer photos (edited in another tab): stay inside the list.
+  const index = Math.min(chosen, Math.max(images.length - 1, 0));
   const current = images[index];
 
   if (!current) {
     return (
-      <div className="flex aspect-[4/3] items-center justify-center rounded-2xl bg-slate-100 text-muted">
+      <div className="flex aspect-[4/3] items-center justify-center rounded-2xl bg-fill text-muted">
         {t('gallery.noPhotos')}
       </div>
     );

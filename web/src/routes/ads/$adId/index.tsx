@@ -2,9 +2,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ApiError, errorMessage } from '@/api/fetcher';
-import { useDeleteAd, useGetAd } from '@/api/generated/endpoints/ads/ads';
+import { ApiError, errorMessage, succeeded } from '@/api/fetcher';
+import { getGetAdQueryKey, useDeleteAd, useGetAd } from '@/api/generated/endpoints/ads/ads';
 import { ContactDetails } from '@/components/ContactDetails';
+import { SaveButton } from '@/components/SaveButton';
 import { ImageGallery } from '@/components/ImageGallery';
 import { MapView } from '@/components/Map';
 import {
@@ -16,11 +17,14 @@ import {
   ErrorBox,
   Modal,
   PageSpinner,
+  buttonClass,
 } from '@/components/ui';
 import { useCategoryName } from '@/i18n';
-import { currentUserQuery, useCurrentUser } from '@/lib/auth';
+import { refreshAdLists } from '@/lib/ads';
+import { useCurrentUser } from '@/lib/auth';
 import { formatDate, formatPrice, timeAgo } from '@/lib/format';
 import { useRecentlyViewed } from '@/lib/recentlyViewed';
+import { usePageTitle } from '@/lib/title';
 
 export const Route = createFileRoute('/ads/$adId/')({ component: AdPage });
 
@@ -29,6 +33,7 @@ function AdPage() {
   const categoryName = useCategoryName();
   const id = Number(Route.useParams().adId);
   const ad = useGetAd(id);
+  usePageTitle(ad.data?.title, ad.data?.description);
   const { user } = useCurrentUser();
   const addRecent = useRecentlyViewed((s) => s.add);
   const navigate = useNavigate();
@@ -53,21 +58,24 @@ function AdPage() {
   const isOwner = user?.userName === a.owner.userName;
 
   async function onDelete() {
-    await remove.mutateAsync({ id });
-    await queryClient.invalidateQueries({ queryKey: currentUserQuery.queryKey });
+    if (!(await succeeded(remove.mutateAsync({ id })))) return; // the error is shown in the dialog
+    // Away first: reloading this ad while it is still on screen would flash "unavailable".
     await navigate({ to: '/users/$userName', params: { userName: a.owner.userName } });
+    queryClient.removeQueries({ queryKey: getGetAdQueryKey(id) });
+    void refreshAdLists(queryClient);
   }
 
   // Phones show gallery, details, seller, map from top to bottom; wide screens keep the seller
   // card in a sticky column on the right.
   return (
     <div className="grid gap-5 lg:grid-cols-[1fr_22rem] lg:gap-8">
-      <div className="space-y-5 lg:col-start-1">
+      {/* min-w-0: a grid column must never grow wider than the screen because of its content. */}
+      <div className="min-w-0 space-y-5 lg:col-start-1">
         <ImageGallery images={a.images} title={a.title} />
         <Card className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
-            <Link to="/" search={{ categoryId: a.categoryId }}>
-              <Badge className="bg-brand-50 text-brand-800 hover:bg-brand-100">
+            <Link to="/" search={{ categoryId: a.categoryId }} className="py-1">
+              <Badge className="bg-brand-50 text-accent hover:bg-brand-100">
                 {categoryName(a.categoryName)}
               </Badge>
             </Link>
@@ -76,15 +84,18 @@ function AdPage() {
               {a.updatedAtUtc && ` · ${t('ad.edited', { time: timeAgo(a.updatedAtUtc) })}`}
             </span>
           </div>
-          <h1 className="text-xl font-semibold break-words sm:text-2xl">{a.title}</h1>
-          <p className="text-2xl font-bold text-brand-700 sm:text-3xl">{formatPrice(a.price)}</p>
+          <div className="flex items-start justify-between gap-3">
+            <h1 className="text-xl font-semibold break-words sm:text-2xl">{a.title}</h1>
+            {!isOwner && <SaveButton adId={a.id} className="shrink-0" />}
+          </div>
+          <p className="text-2xl font-bold text-accent sm:text-3xl">{formatPrice(a.price)}</p>
           <p className="leading-relaxed break-words whitespace-pre-line text-ink">
             {a.description}
           </p>
         </Card>
       </div>
 
-      <aside className="space-y-4 lg:sticky lg:top-20 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:self-start">
+      <aside className="min-w-0 space-y-4 lg:sticky lg:top-20 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:self-start">
         <Card className="space-y-4">
           <Link
             to="/users/$userName"
@@ -107,22 +118,28 @@ function AdPage() {
               <Link
                 to="/messages/$adId/$partner"
                 params={{ adId: String(a.id), partner: a.owner.userName }}
-                className="block"
+                className={buttonClass({ className: 'w-full' })}
               >
-                <Button className="w-full">💬 {t('ad.messageSeller')}</Button>
+                💬 {t('ad.messageSeller')}
               </Link>
             ) : (
-              <Link to="/login" search={{ redirect: `/ads/${a.id}` }} className="block">
-                <Button className="w-full">{t('ad.signInToMessage')}</Button>
+              <Link
+                to="/login"
+                search={{ redirect: `/ads/${a.id}` }}
+                className={buttonClass({ className: 'w-full' })}
+              >
+                {t('ad.signInToMessage')}
               </Link>
             ))}
 
           {a.canEdit && (
-            <div className="flex gap-2 border-t border-slate-100 pt-4">
-              <Link to="/ads/$adId/edit" params={{ adId: String(a.id) }} className="flex-1">
-                <Button variant="secondary" className="w-full">
-                  {t('common.edit')}
-                </Button>
+            <div className="flex gap-2 border-t border-line-soft pt-4">
+              <Link
+                to="/ads/$adId/edit"
+                params={{ adId: String(a.id) }}
+                className={buttonClass({ variant: 'secondary', className: 'flex-1' })}
+              >
+                {t('common.edit')}
               </Link>
               <Button variant="danger" className="flex-1" onClick={() => setConfirmDelete(true)}>
                 {t('common.delete')}
@@ -132,7 +149,7 @@ function AdPage() {
         </Card>
       </aside>
 
-      {a.latitude !== null && a.longitude !== null && (
+      {a.latitude != null && a.longitude != null && (
         <Card className="space-y-3 lg:col-start-1">
           <h2 className="font-semibold">📍 {a.location}</h2>
           <MapView lat={a.latitude} lng={a.longitude} />
@@ -141,13 +158,23 @@ function AdPage() {
 
       <Modal
         open={confirmDelete}
-        onClose={() => setConfirmDelete(false)}
+        onClose={() => {
+          // The next time the dialog opens, an old refusal must not greet the user.
+          remove.reset();
+          setConfirmDelete(false);
+        }}
         title={t('ad.deleteTitle')}
       >
         <p className="text-sm text-muted">{t('ad.deleteText', { title: a.title })}</p>
         {remove.error && <ErrorBox>{errorMessage(remove.error)}</ErrorBox>}
         <div className="mt-6 flex justify-end gap-2">
-          <Button variant="secondary" onClick={() => setConfirmDelete(false)}>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              remove.reset();
+              setConfirmDelete(false);
+            }}
+          >
             {t('common.cancel')}
           </Button>
           <Button variant="danger" loading={remove.isPending} onClick={onDelete}>

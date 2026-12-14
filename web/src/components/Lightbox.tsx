@@ -104,6 +104,9 @@ export function Lightbox({
   };
 
   function onPointerDown(e: PointerEvent) {
+    // The arrow buttons sit on the stage: capturing their press made the click land on the stage,
+    // so "next photo" did nothing with a mouse.
+    if ((e.target as Element).closest('button')) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.current.size === 1) {
@@ -136,7 +139,8 @@ export function Lightbox({
   }
 
   function onPointerUp(e: PointerEvent) {
-    pointers.current.delete(e.pointerId);
+    // Only a press that started on the photo is a gesture (not one on an arrow button).
+    if (!pointers.current.delete(e.pointerId)) return;
     if (pointers.current.size < 2) gesture.current.pinchDistance = null;
     if (pointers.current.size === 0) setDragging(false);
 

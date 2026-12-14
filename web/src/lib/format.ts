@@ -20,9 +20,10 @@ const units: [Intl.RelativeTimeFormatUnit, number][] = [
   ['minute', 60],
 ];
 
-// "3 hours ago", "yesterday", "2 months ago".
+// "3 hours ago", "yesterday", "2 months ago". Times from the server are never in the future; if they
+// look like it, this device's clock is behind, and "just now" is the truth.
 export function timeAgo(iso: string): string {
-  const seconds = (new Date(iso).getTime() - Date.now()) / 1000;
+  const seconds = Math.min(0, (new Date(iso).getTime() - Date.now()) / 1000);
   const relative = new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' });
   for (const [unit, size] of units) {
     if (Math.abs(seconds) >= size) return relative.format(Math.round(seconds / size), unit);
@@ -35,3 +36,11 @@ export const formatDate = (iso: string) =>
 
 export const formatTime = (iso: string) =>
   new Date(iso).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+
+// One line of at most 160 characters, cut at a word: the length search results show.
+export function summary(text: string, max = 160) {
+  const line = text.replace(/\s+/g, ' ').trim();
+  if (line.length <= max) return line;
+  const cut = line.slice(0, max - 1);
+  return `${cut.slice(0, cut.lastIndexOf(' ') > 80 ? cut.lastIndexOf(' ') : cut.length)}…`;
+}

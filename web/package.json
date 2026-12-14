@@ -9,6 +9,8 @@
     "preview": "vp preview",
     "check": "vp check",
     "test": "vp test",
+    "test:run": "vp test run",
+    "typecheck": "tsc --noEmit",
     "api:download": "node scripts/download-openapi.mjs",
     "api:generate": "orval --config orval.config.ts",
     "api:sync": "npm run api:download && npm run api:generate"

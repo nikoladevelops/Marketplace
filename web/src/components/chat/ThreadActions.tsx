@@ -51,18 +51,21 @@ export function ThreadActions({
       <Dropdown
         label={t('chat.moreActions')}
         trigger="⋯"
-        triggerClassName="rounded-lg px-3 py-1.5 hover:bg-slate-100"
+        triggerClassName="rounded-lg px-3 py-1.5 hover:bg-fill"
       >
         <button
           className={menuItemClass}
           disabled={!thread.canSharePhone}
-          title={thread.canSharePhone ? undefined : t('chat.sharePhoneNeedsNumber')}
           onClick={run(async () => {
             const message = await sharePhone.mutateAsync({ adId, partnerUserName: partner });
             if (user) addMessageToThread(queryClient, message, user.userName);
           })}
         >
           📞 {t('chat.sharePhone')}
+          {/* Written out, not a tooltip: phones have no hover. */}
+          {!thread.canSharePhone && (
+            <span className="block text-xs text-muted">{t('chat.sharePhoneNeedsNumber')}</span>
+          )}
         </button>
 
         {canBlock && thread.isBlockedByMe && (
@@ -84,7 +87,7 @@ export function ThreadActions({
 
         {!thread.partner.isAdmin && (
           <button
-            className={cn(menuItemClass, 'text-red-600')}
+            className={cn(menuItemClass, 'text-danger')}
             disabled={!thread.canReport}
             onClick={() => setReportOpen(true)}
           >

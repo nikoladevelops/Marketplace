@@ -282,14 +282,14 @@ export const getAdminBanUserUrl = (userId: string,) => {
 }
 
 export const adminBanUser = async (userId: string,
-    banRequest: BanRequest, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+    nullBanRequest?: null | BanRequest, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
 
   return apiFetch<void>(getAdminBanUserUrl(userId),
   {
     ...options,
     method: 'POST',
     headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(banRequest)
+    body: JSON.stringify(nullBanRequest)
   }
 );}
 
@@ -299,7 +299,7 @@ export const adminBanUser = async (userId: string,
 
 export const getAdminBanUserMutationKey = () => ['adminBanUser'] as const;
 
-export const getAdminBanUserMutationOptions = <TError = ProblemDetails,
+export const getAdminBanUserMutationOptions = <TError = HttpValidationProblemDetails | ProblemDetails,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adminBanUser>>, TError,AdminBanUserMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof adminBanUser>>, TError,AdminBanUserMutationVariables, TContext> => {
 
@@ -327,11 +327,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type AdminBanUserMutationResult = NonNullable<Awaited<ReturnType<typeof adminBanUser>>>
-    export type AdminBanUserMutationBody = BanRequest
-    export type AdminBanUserMutationError = ProblemDetails
-    export type AdminBanUserMutationVariables = {userId: string;data: BanRequest}
+    export type AdminBanUserMutationBody = null | BanRequest | undefined
+    export type AdminBanUserMutationError = HttpValidationProblemDetails | ProblemDetails
+    export type AdminBanUserMutationVariables = {userId: string;data?: null | BanRequest}
 
-    export const useAdminBanUser = <TError = ProblemDetails,
+    export const useAdminBanUser = <TError = HttpValidationProblemDetails | ProblemDetails,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adminBanUser>>, TError,AdminBanUserMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof adminBanUser>>,

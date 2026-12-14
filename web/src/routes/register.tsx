@@ -1,20 +1,26 @@
-import { useQueryClient } from '@tanstack/react-query';
 import { formErrors } from '@/lib/forms';
 import { limits, userNamePattern } from '@/lib/limits';
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
+import { succeeded } from '@/api/fetcher';
 import { login, useRegister } from '@/api/generated/endpoints/auth/auth';
 import { Button, Card, ErrorBox, Field, Input } from '@/components/ui';
-import { currentUserQuery } from '@/lib/auth';
+import { useSignedIn } from '@/lib/auth';
 import { solveChallenge } from '@/lib/challenge';
+import { usePageTitle } from '@/lib/title';
+import { requireGuest } from '@/lib/guards';
 
-export const Route = createFileRoute('/register')({ component: Register });
+export const Route = createFileRoute('/register')({
+  beforeLoad: ({ context }) => requireGuest(context.queryClient),
+  component: Register,
+});
 
 function Register() {
   const { t } = useTranslation();
+  usePageTitle(t('header.register'));
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  const signedIn = useSignedIn();
   const register = useRegister();
   const [form, setForm] = useState({
     userName: '',
@@ -29,8 +35,11 @@ function Register() {
   async function submit(e: FormEvent) {
     e.preventDefault();
     setErrors({});
+    // Sent trimmed: "ivan " passed the check below but the API refused it ("use letters and digits").
+    const userName = form.userName.trim();
+    const email = form.email.trim();
 
-    if (!userNamePattern.test(form.userName.trim()))
+    if (!userNamePattern.test(userName))
       return setErrors({ userName: t('register.userNameInvalid') });
     if (form.password !== form.confirm) return setErrors({ confirm: t('register.mismatch') });
     if (!form.terms) return setErrors({ form: t('register.needTerms') });
@@ -40,13 +49,18 @@ function Register() {
       // A second of hashing in the browser keeps registration bots away (see lib/challenge.ts).
       const proof = await solveChallenge();
       await register.mutateAsync({
-        data: { userName: form.userName, email: form.email, password: form.password, proof },
+        data: { userName, email, password: form.password, proof },
       });
-      await login({ login: form.userName, password: form.password }, { useCookies: true });
-      await queryClient.invalidateQueries({ queryKey: currentUserQuery.queryKey });
+      // The account exists now. If signing in fails (too many attempts, connection lost), the sign-in
+      // page is the way forward: registering again would only say the name is taken.
+      const loggedIn = await succeeded(
+        login({ login: userName, password: form.password }, { useCookies: true }),
+      );
+      if (!loggedIn) return void navigate({ to: '/login', search: { redirect: undefined } });
+      await signedIn();
       await navigate({ to: '/' });
     } catch (err) {
-      setErrors(formErrors(err));
+      setErrors(formErrors(err, 'form', ['userName', 'email', 'password']));
     } finally {
       setBusy(false);
     }
@@ -124,13 +138,7 @@ function Register() {
               <Trans
                 i18nKey="register.terms"
                 components={{
-                  a: (
-                    <Link
-                      to="/privacy"
-                      target="_blank"
-                      className="text-brand-700 hover:underline"
-                    />
-                  ),
+                  a: <Link to="/privacy" target="_blank" className="text-accent hover:underline" />,
                 }}
               />
             </span>
@@ -145,7 +153,7 @@ function Register() {
           <Link
             to="/login"
             search={{ redirect: undefined }}
-            className="font-medium text-brand-700 hover:underline"
+            className="font-medium text-accent hover:underline"
           >
             {t('register.signIn')}
           </Link>

@@ -1,0 +1,11 @@
+# Ads, profiles and search results are public; account pages and the API are not worth crawling.
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /settings
+Disallow: /messages
+Disallow: /saved
+Disallow: /suspended
+Disallow: /login
+Disallow: /register

@@ -1,7 +1,12 @@
 @import 'tailwindcss';
 @import 'leaflet/dist/leaflet.css';
 
-/* Design tokens: change the brand color here and the whole app follows. */
+/* Dark mode is a class on <html> (lib/theme.ts), so a choice saved in the browser beats the system setting. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Design tokens: change the brand color here and the whole app follows.
+   Components use the semantic names (bg-card, border-line, text-accent ...), which change value in the
+   dark theme below, so they need no dark: variants. */
 @theme {
   --color-brand-50: oklch(0.97 0.02 170);
   --color-brand-100: oklch(0.94 0.05 170);
@@ -10,11 +15,53 @@
   --color-brand-600: oklch(0.56 0.13 170);
   --color-brand-700: oklch(0.48 0.11 170);
   --color-brand-800: oklch(0.4 0.09 170);
-  --color-surface: oklch(0.985 0.003 250);
-  --color-ink: oklch(0.25 0.02 260);
-  --color-muted: oklch(0.55 0.02 260);
+  --color-surface: oklch(0.985 0.003 250); /* page background */
+  --color-card: oklch(1 0 0); /* cards, inputs, menus, dialogs */
+  --color-subtle: oklch(0.984 0.003 248); /* hover rows, info boxes */
+  --color-fill: oklch(0.968 0.007 248); /* chips, placeholders, received messages */
+  --color-line: oklch(0.929 0.013 255);
+  --color-line-soft: oklch(0.968 0.007 248);
+  --color-line-strong: oklch(0.869 0.022 252);
+  --color-ink: oklch(0.25 0.02 260); /* text */
+  --color-muted: oklch(0.55 0.02 260); /* secondary text */
+  --color-accent: var(--color-brand-700); /* links and brand-colored text */
+  --color-danger: oklch(0.577 0.245 27.325); /* error text */
   /* Inter Variable is bundled (main.tsx) and covers Latin and Cyrillic. */
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+}
+
+/* The theme chosen in the app, not the system's, decides how native controls (scrollbars, list boxes,
+   check boxes) look: without this, "Light" on a phone in dark mode drew dark controls on light pages. */
+:root {
+  color-scheme: light;
+}
+
+/* Dark: the neutral tokens flip, and the light tints used behind notices and badges become dark tints.
+   Solid colors (buttons, the unread badge) keep their value: white text stays readable on them. */
+.dark {
+  color-scheme: dark;
+  --color-surface: oklch(0.17 0.012 260);
+  --color-card: oklch(0.215 0.014 260);
+  --color-subtle: oklch(0.245 0.014 260);
+  --color-fill: oklch(0.275 0.016 260);
+  --color-line: oklch(0.32 0.016 260);
+  --color-line-soft: oklch(0.27 0.014 260);
+  --color-line-strong: oklch(0.42 0.018 260);
+  --color-ink: oklch(0.93 0.008 260);
+  --color-muted: oklch(0.72 0.016 260);
+  --color-accent: oklch(0.8 0.12 170);
+  --color-danger: oklch(0.74 0.16 25);
+
+  --color-brand-50: oklch(0.26 0.035 170);
+  --color-brand-100: oklch(0.31 0.05 170);
+  --color-brand-200: oklch(0.4 0.07 170);
+  --color-red-50: oklch(0.27 0.05 25);
+  --color-red-100: oklch(0.31 0.07 25);
+  --color-red-200: oklch(0.38 0.09 25);
+  --color-red-300: oklch(0.5 0.12 25);
+  --color-amber-50: oklch(0.27 0.04 80);
+  --color-amber-100: oklch(0.32 0.06 80);
+  --color-amber-800: oklch(0.86 0.1 85);
 }
 
 @layer base {

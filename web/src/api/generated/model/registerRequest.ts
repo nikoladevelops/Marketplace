@@ -10,7 +10,7 @@ export interface RegisterRequest {
   /**
      * @minLength 3
      * @maxLength 15
-     * @pattern ^[a-zA-Z0-9_.-]+$
+     * @pattern ^[a-zA-Z0-9]+([_.-][a-zA-Z0-9]+)*$
      */
   userName: string;
   /**

@@ -20,6 +20,10 @@ export const en = {
     backHome: 'Back to the homepage',
     noPhoto: 'No photo',
   },
+  theme: {
+    dark: 'Switch to the dark theme',
+    light: 'Switch to the light theme',
+  },
   language: {
     label: 'Language',
     en: 'English',
@@ -62,10 +66,18 @@ export const en = {
     accountMenu: 'Account menu',
     signedInAs: 'Signed in as <b>{{name}}</b>',
     myAds: 'My ads',
+    saved: 'Saved ads',
     sellSomething: 'Sell something',
     settings: 'Settings',
     adminPanel: 'Admin panel',
     signOut: 'Sign out',
+  },
+  saved: {
+    title: 'Saved ads',
+    add: 'Save this ad',
+    remove: 'Remove from saved ads',
+    empty: 'No saved ads yet',
+    emptyHint: 'Tap the ♥ on an ad to find it here again, on any device.',
   },
   pagination: {
     label: 'Pagination',
@@ -151,6 +163,9 @@ export const en = {
     makeCover: 'Make cover',
     addPhoto: 'Add photo',
     tooLarge: '{{name}} is larger than 5 MB.',
+    tooMany_one: 'An ad has at most {{max}} photos: {{count}} photo was not added.',
+    tooMany_other: 'An ad has at most {{max}} photos: {{count}} photos were not added.',
+    leaveConfirm: 'Leave this page? Your changes are not saved.',
     title: 'Title',
     titlePlaceholder: 'e.g. iPhone 12 128GB, like new',
     description: 'Description',
@@ -168,6 +183,7 @@ export const en = {
     needPhoto: 'Add at least one photo.',
     needCategory: 'Select a category.',
     needPrice: 'Enter a price of at least €1.',
+    priceTooHigh: 'The price can be at most €1,000,000.',
   },
   contact: {
     phone: 'Phone',
@@ -240,11 +256,20 @@ export const en = {
     passwordTitle: 'Change password',
     currentPassword: 'Current password',
     newPassword: 'New password',
+    repeatNewPassword: 'Repeat the new password',
     passwordChanged: 'Password changed. Other devices were signed out.',
     changePassword: 'Change password',
     everywhereTitle: 'Sign out everywhere',
     everywhereText: 'Ends every session on every device, including this one.',
     everywhere: 'Sign out everywhere',
+    deleteTitle: 'Delete account',
+    deleteText:
+      'Removes your profile, ads, photos and messages for good. People you chatted with no longer see your messages.',
+    deleteStart: 'Delete my account…',
+    deleteConfirm: 'Enter your password to delete the account. This cannot be undone.',
+    deleteButton: 'Delete for good',
+    deleteAdmin:
+      'Admin accounts cannot be deleted here. Remove the admin role on the server first.',
   },
   inbox: {
     title: 'Messages',
@@ -262,6 +287,8 @@ export const en = {
     placeholder: 'Write a message…',
     placeholderDesktop: 'Write a message… (Enter to send, Shift+Enter for a new line)',
     send: 'Send',
+    messageLabel: 'Message',
+    heading: 'Chat with {{name}}',
     moreActions: 'More actions',
     sharePhone: 'Share my phone number',
     sharePhoneNeedsNumber: 'Add a phone number in Settings first',
@@ -303,7 +330,8 @@ export const en = {
       blockedBy: 'Blocked by',
       joined: 'Joined',
     },
-    pending: '({{count}} pending)',
+    pending_one: '({{count}} pending)',
+    pending_other: '({{count}} pending)',
     manage: 'Manage',
     manageTitle: 'Manage {{name}}',
     ownAccount:
@@ -362,10 +390,10 @@ export const en = {
     ai: 'Photos you upload are stored on our server. If you use “Fill in with AI”, the photos are sent to the AI service configured by the site operator to suggest a title, description and category. Nothing is published until you press “Publish ad”.',
     browserTitle: 'In your browser',
     browser:
-      'We use a single sign-in cookie and remember your language. The list of ads you recently viewed is stored only in your browser and is used to recommend similar ads. Clear it any time with “Clear” on the homepage.',
+      'We use a single sign-in cookie, and this browser remembers your language and light or dark theme. The list of ads you recently viewed is stored only in your browser and is used to recommend similar ads. Clear it any time with “Clear” on the homepage.',
     deleteTitle: 'Deleting your data',
     delete:
-      'Deleting an ad removes its photos and chats. To delete your account, contact an administrator.',
+      'Deleting an ad removes its photos and chats. Deleting your account (in Settings) removes your profile, ads, photos and messages at once.',
   },
 };
 

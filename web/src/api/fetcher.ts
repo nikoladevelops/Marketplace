@@ -64,6 +64,14 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
+// For mutations whose error the component already shows (mutation.error): true when the request
+// worked. Saves a try/catch around every button click, and no promise is left unhandled.
+export const succeeded = (request: Promise<unknown>) =>
+  request.then(
+    () => true,
+    () => false,
+  );
+
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     const firstField = Object.values(error.fieldErrors)[0];

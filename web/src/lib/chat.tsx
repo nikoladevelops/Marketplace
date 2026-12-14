@@ -8,7 +8,7 @@ import {
   getGetUnreadCountQueryKey,
 } from '@/api/generated/endpoints/chat/chat';
 import type { ChatMessageResponse, ThreadResponse } from '@/api/generated/model';
-import { currentUserQuery, useCurrentUser } from './auth';
+import { currentUserQuery, endSuspendedSession, useCurrentUser } from './auth';
 
 // Hub-only payload (SignalR events are not part of the OpenAPI document).
 type MessagesReadEvent = { adId: number; readerUserName: string; readAtUtc: string };
@@ -46,7 +46,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const hub = new HubConnectionBuilder()
       .withUrl('/hubs/chat')
       .withAutomaticReconnect()
-      .configureLogging(LogLevel.Warning)
+      // Failed connections are expected (signed out, suspended, API restarting) and handled below with
+      // retries and a "who am I" check; in production the library's own error logs are only noise.
+      .configureLogging(import.meta.env.PROD ? LogLevel.None : LogLevel.Warning)
       .build();
 
     hub.on('MessageReceived', (message: ChatMessageResponse) => {
@@ -66,31 +68,47 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
     hub.on('AccountSuspended', () => {
       void hub.stop();
-      queryClient.setQueryData(currentUserQuery.queryKey, null);
+      void endSuspendedSession(queryClient);
       void navigate({ to: '/suspended' });
     });
 
     // After a reconnect we may have missed events; refetch what is on screen.
-    hub.onreconnected(
-      () =>
-        void queryClient.invalidateQueries({
-          predicate: (q) => String(q.queryKey[0]).startsWith('/api/chat'),
-        }),
-    );
+    const refetchChats = () =>
+      void queryClient.invalidateQueries({
+        predicate: (q) => String(q.queryKey[0]).startsWith('/api/chat'),
+      });
+    hub.onreconnected(refetchChats);
+
+    // Connects, and keeps trying every 15 seconds while the server is away. The REST endpoints
+    // work meanwhile; only the live updates wait. Once connected, chat data is loaded again: a message
+    // sent between loading the page and opening the connection would otherwise stay invisible.
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const connect = (delay: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (disposed) return;
+        hub
+          .start()
+          .then(refetchChats)
+          .catch(() => connect(15_000));
+      }, delay);
+    };
 
     // The server closes the connection when the session ends (logout everywhere, password change,
-    // ban, new role). Ask who we are again: the app then shows the signed-out state at once.
-    hub.onclose(() => void queryClient.invalidateQueries({ queryKey: currentUserQuery.queryKey }));
+    // ban, new role): asking who we are again shows the signed-out state at once (and this effect
+    // ends). Automatic reconnect also gives up after about 40 seconds (an API restart): start over.
+    hub.onclose(() => {
+      void queryClient.invalidateQueries({ queryKey: currentUserQuery.queryKey });
+      if (!disposed) connect(5_000);
+    });
 
     // Start one tick later: React's development StrictMode mounts, unmounts and remounts every
     // component once, and this way the throw-away first mount never opens a connection.
-    const timer = setTimeout(() => {
-      hub.start().catch(() => {
-        /* the REST endpoints still work without real-time updates */
-      });
-    }, 0);
+    connect(0);
 
     return () => {
+      disposed = true;
       clearTimeout(timer);
       if (hub.state !== HubConnectionState.Disconnected) void hub.stop();
     };

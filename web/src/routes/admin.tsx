@@ -4,6 +4,7 @@ import { ReportsTab } from '@/components/admin/ReportsTab';
 import { UsersTab } from '@/components/admin/UsersTab';
 import { cn } from '@/components/ui';
 import { requireAdmin } from '@/lib/guards';
+import { usePageTitle } from '@/lib/title';
 
 // The tab and the "reports about one user" filter live in the URL, so they survive a reload.
 type AdminSearch = { tab: 'users' | 'reports'; reportedUserId?: string; reportedUserName?: string };
@@ -22,6 +23,7 @@ export const Route = createFileRoute('/admin')({
 
 function AdminPage() {
   const { t } = useTranslation();
+  usePageTitle(t('admin.title'));
   const { tab } = Route.useSearch();
   const navigate = useNavigate({ from: '/admin' });
 
@@ -29,7 +31,7 @@ function AdminPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-2xl font-semibold">{t('admin.title')}</h1>
-        <div className="flex gap-1 rounded-xl bg-slate-100 p-1">
+        <div className="flex gap-1 rounded-xl bg-fill p-1">
           <TabButton
             active={tab === 'users'}
             onClick={() => navigate({ search: { tab: 'users' } })}
@@ -64,7 +66,7 @@ function TabButton({
       aria-pressed={active}
       className={cn(
         'rounded-lg px-4 py-2 text-sm font-medium',
-        active ? 'bg-white shadow-sm ring-1 ring-slate-200' : 'text-muted hover:text-ink',
+        active ? 'bg-card shadow-sm ring-1 ring-line' : 'text-muted hover:text-ink',
       )}
     >
       {children}

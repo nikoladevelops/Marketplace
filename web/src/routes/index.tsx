@@ -4,37 +4,27 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useGetAdsByIds, useSearchAds } from '@/api/generated/endpoints/ads/ads';
 import { getRecommendations } from '@/api/generated/endpoints/recommendations/recommendations';
-import { AdSort, type SearchAdsParams } from '@/api/generated/model';
+import { AdSort } from '@/api/generated/model';
 import { AdGrid, AdStrip } from '@/components/AdCard';
 import { Pagination } from '@/components/Pagination';
 import { Button, Card, EmptyState, ErrorBox, Field, Input, Select, cn } from '@/components/ui';
 import { useCategories } from '@/lib/categories';
 import { useRecentlyViewed } from '@/lib/recentlyViewed';
-
-type HomeSearch = Omit<SearchAdsParams, 'pageSize'>;
-
-const num = (v: unknown) =>
-  v === undefined || v === '' || Number.isNaN(Number(v)) ? undefined : Number(v);
-const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+import { amount, parseHomeSearch, text, type HomeSearch } from '@/lib/search';
+import { limits } from '@/lib/limits';
+import { usePageTitle } from '@/lib/title';
 
 // The filters live in the URL (?q=phone&categoryId=4), so a search can be bookmarked and shared,
 // and the browser's back button works.
 export const Route = createFileRoute('/')({
-  validateSearch: (s: Record<string, unknown>): HomeSearch => ({
-    q: str(s.q),
-    categoryId: num(s.categoryId),
-    location: str(s.location),
-    minPrice: num(s.minPrice),
-    maxPrice: num(s.maxPrice),
-    sort: Object.values(AdSort).includes(s.sort as AdSort) ? (s.sort as AdSort) : undefined,
-    page: num(s.page),
-  }),
+  validateSearch: parseHomeSearch,
   component: Home,
 });
 
 function Home() {
   const { t } = useTranslation();
   const search = Route.useSearch();
+  usePageTitle(search.q ? `“${search.q}”` : null);
   const navigate = useNavigate({ from: '/' });
   const ads = useSearchAds(
     { ...search, pageSize: 24 },
@@ -48,9 +38,22 @@ function Home() {
   const update = (patch: Partial<HomeSearch>) =>
     navigate({ search: (prev) => ({ ...prev, page: undefined, ...patch }) });
 
+  // A page past the end (an old link, ads deleted since) shows the last page instead of nothing.
+  const lastPage = ads.data?.totalPages ?? 0;
+  useEffect(() => {
+    if (search.page && lastPage > 0 && search.page > lastPage) {
+      void navigate({ search: (prev) => ({ ...prev, page: lastPage }), replace: true });
+    }
+  }, [search.page, lastPage, navigate]);
+
   return (
     <div className="space-y-8">
-      {!filtering && <ForYou />}
+      {/* Every page has one main heading (search engines, screen readers). The hero shows it; without the hero it is hidden. */}
+      {filtering ? (
+        <h1 className="sr-only">{search.q ? `“${search.q}”` : t('home.heroTitle')}</h1>
+      ) : (
+        <ForYou />
+      )}
 
       <div className="flex flex-col gap-6 lg:flex-row">
         <aside className={cn('lg:block lg:w-64 lg:shrink-0', !showFilters && 'hidden')}>
@@ -91,17 +94,18 @@ function Home() {
                 </>
               )}
             </p>
-            <div className="flex items-center gap-2">
+            {/* min-w-0 lets the list box shrink: its longest option ("Най-добро съвпадение") was wider than a phone. */}
+            <div className="flex min-w-0 items-center gap-2">
               <Button
                 variant="secondary"
-                className="lg:hidden"
+                className="shrink-0 lg:hidden"
                 aria-expanded={showFilters}
                 onClick={() => setShowFilters(!showFilters)}
               >
                 {t('home.showFilters')}
               </Button>
               <Select
-                className="w-auto"
+                className="w-auto min-w-0"
                 aria-label={t('home.sortLabel')}
                 value={search.sort ?? ''}
                 onChange={(e) =>
@@ -134,10 +138,7 @@ function Home() {
             <Pagination
               page={ads.data.page}
               totalPages={ads.data.totalPages}
-              onChange={(page) => {
-                void navigate({ search: (prev) => ({ ...prev, page }) });
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
+              onChange={(page) => void navigate({ search: (prev) => ({ ...prev, page }) })}
             />
           )}
         </section>
@@ -156,12 +157,12 @@ const CategoryChip = ({
   children: React.ReactNode;
 }) => (
   <button
+    type="button"
     onClick={onClick}
+    aria-pressed={active}
     className={cn(
       'shrink-0 rounded-full px-3 py-1.5 text-sm whitespace-nowrap transition',
-      active
-        ? 'bg-brand-600 text-white'
-        : 'bg-white text-ink ring-1 ring-slate-200 hover:bg-slate-50',
+      active ? 'bg-brand-600 text-white' : 'bg-card text-ink ring-1 ring-line hover:bg-subtle',
     )}
   >
     {children}
@@ -188,7 +189,7 @@ function Filters({
 
   function apply(e: FormEvent) {
     e.preventDefault();
-    onChange({ location: str(location), minPrice: num(minPrice), maxPrice: num(maxPrice) });
+    onChange({ location: text(location), minPrice: amount(minPrice), maxPrice: amount(maxPrice) });
   }
 
   return (
@@ -198,6 +199,7 @@ function Filters({
         <Field label={t('home.location')}>
           <Input
             value={location}
+            maxLength={limits.adLocation}
             onChange={(e) => setLocation(e.target.value)}
             placeholder={t('home.locationPlaceholder')}
           />
@@ -206,9 +208,9 @@ function Filters({
           <span className="text-sm font-medium">{t('home.price')}</span>
           <div className="flex items-center gap-2">
             <Input
-              type="number"
               inputMode="decimal"
-              min={0}
+              autoComplete="off"
+              maxLength={13}
               value={minPrice}
               onChange={(e) => setMinPrice(e.target.value)}
               placeholder={t('home.min')}
@@ -216,9 +218,9 @@ function Filters({
             />
             <span className="text-sm text-muted">{t('home.priceTo')}</span>
             <Input
-              type="number"
               inputMode="decimal"
-              min={0}
+              autoComplete="off"
+              maxLength={13}
               value={maxPrice}
               onChange={(e) => setMaxPrice(e.target.value)}
               placeholder={t('home.max')}
@@ -272,13 +274,14 @@ function ForYou() {
     return (
       <div className="rounded-3xl bg-gradient-to-br from-brand-600 to-brand-800 px-6 py-8 text-white sm:px-8 sm:py-10">
         <h1 className="text-2xl font-bold text-balance sm:text-3xl">{t('home.heroTitle')}</h1>
-        <p className="mt-2 max-w-xl text-brand-100">{t('home.heroText')}</p>
+        <p className="mt-2 max-w-xl text-white/85">{t('home.heroText')}</p>
       </div>
     );
   }
 
   return (
     <div className="space-y-8">
+      <h1 className="sr-only">{t('home.heroTitle')}</h1>
       <AdStrip
         title={t('home.recentlyViewed')}
         ads={recent.data ?? []}

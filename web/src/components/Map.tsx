@@ -16,9 +16,13 @@ const icon = L.icon({
 const tiles = (
   <TileLayer
     attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-    url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+    url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
   />
 );
+
+// On touch screens a one-finger swipe over the map must scroll the page, not move the map: otherwise a
+// map that fills the screen width traps the visitor. Two fingers still zoom it.
+const touch = L.Browser.mobile;
 
 export function MapView({ lat, lng }: { lat: number; lng: number }) {
   return (
@@ -26,6 +30,7 @@ export function MapView({ lat, lng }: { lat: number; lng: number }) {
       center={[lat, lng]}
       zoom={12}
       scrollWheelZoom={false}
+      dragging={!touch}
       className="h-64 w-full rounded-2xl"
     >
       {tiles}
@@ -34,20 +39,16 @@ export function MapView({ lat, lng }: { lat: number; lng: number }) {
   );
 }
 
+type Point = { lat: number; lng: number };
+
 // Click on the map to choose where the item is. Defaults to Sofia when nothing is chosen yet.
 export function LocationPicker({
   value,
   onChange,
 }: {
-  value: { lat: number; lng: number } | null;
-  onChange: (v: { lat: number; lng: number }) => void;
+  value: Point | null;
+  onChange: (v: Point) => void;
 }) {
-  function ClickHandler() {
-    useMapEvents({
-      click: (e) => onChange({ lat: round(e.latlng.lat), lng: round(e.latlng.lng) }),
-    });
-    return null;
-  }
   return (
     <MapContainer
       center={value ? [value.lat, value.lng] : [42.6977, 23.3219]}
@@ -55,10 +56,21 @@ export function LocationPicker({
       className="h-72 w-full rounded-xl"
     >
       {tiles}
-      <ClickHandler />
+      <ClickToChoose onChange={onChange} />
       {value && <Marker position={[value.lat, value.lng]} icon={icon} />}
     </MapContainer>
   );
+}
+
+function ClickToChoose({ onChange }: { onChange: (v: Point) => void }) {
+  useMapEvents({
+    click: (e) => {
+      // The world repeats sideways on the map; wrap() turns a click on a copy into -180..180.
+      const { lat, lng } = e.latlng.wrap();
+      onChange({ lat: round(lat), lng: round(lng) });
+    },
+  });
+  return null;
 }
 
 const round = (n: number) => Math.round(n * 1e5) / 1e5;

@@ -59,7 +59,8 @@ export function ContactDetails({
             size="sm"
             className="w-full"
             loading={revealed.isFetching}
-            onClick={() => setWantsToSee(true)}
+            // After a refused attempt (too many in an hour) the query is already on: ask again.
+            onClick={() => (wantsToSee ? void revealed.refetch() : setWantsToSee(true))}
           >
             {t('contact.show')}
           </Button>
@@ -67,13 +68,13 @@ export function ContactDetails({
           <Link
             to="/login"
             search={{ redirect: pathname }}
-            className="block text-center text-sm text-brand-700 hover:underline"
+            className="block py-2 text-center text-sm text-accent hover:underline"
           >
             {t('contact.signIn')}
           </Link>
         ))}
 
-      {revealed.error && <p className="text-xs text-red-600">{errorMessage(revealed.error)}</p>}
+      {revealed.error && <p className="text-xs text-danger">{errorMessage(revealed.error)}</p>}
     </div>
   );
 }
@@ -90,17 +91,18 @@ function Row({
   usable: boolean;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-sm">
+    <div className="flex items-center justify-between gap-3 rounded-lg bg-subtle px-3 py-2 text-sm">
       <span className="text-muted">{label}</span>
+      {/* min-w-0 + truncate on both: a long (masked) address must not make the card wider than a phone. */}
       {usable ? (
         <a
           href={`${scheme}:${value}`}
-          className="min-w-0 truncate font-medium text-brand-700 hover:underline"
+          className="min-w-0 truncate py-1 font-medium text-accent hover:underline"
         >
           {value}
         </a>
       ) : (
-        <span>{value}</span>
+        <span className="min-w-0 truncate">{value}</span>
       )}
     </div>
   );

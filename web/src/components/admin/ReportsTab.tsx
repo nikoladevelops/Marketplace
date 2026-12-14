@@ -1,14 +1,16 @@
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
+import { errorMessage } from '@/api/fetcher';
 import { useAdminListReports } from '@/api/generated/endpoints/admin/admin';
 import type { ReportResponse, ReportStatus } from '@/api/generated/model';
-import { Pagination } from '@/components/Pagination';
+import { Pagination, useKeepPageInRange } from '@/components/Pagination';
 import {
   Badge,
   Button,
   Card,
   EmptyState,
+  ErrorBox,
   Field,
   Modal,
   PageSpinner,
@@ -29,6 +31,7 @@ export function ReportsTab() {
     { status: status || undefined, reportedUserId, page, pageSize: 20 },
     { query: { placeholderData: (previous) => previous } },
   );
+  useKeepPageInRange(page, reports.data?.totalPages, setPage);
 
   return (
     <div className="space-y-4">
@@ -37,7 +40,10 @@ export function ReportsTab() {
           <Select
             className="w-auto"
             value={status}
-            onChange={(e) => (setStatus(e.target.value as ReportStatus | ''), setPage(1))}
+            onChange={(e) => {
+              setStatus(e.target.value as ReportStatus | '');
+              setPage(1);
+            }}
           >
             <option value="Pending">{t('admin.statusPending')}</option>
             <option value="Resolved">{t('admin.statusResolved')}</option>
@@ -45,12 +51,15 @@ export function ReportsTab() {
           </Select>
         </Field>
         {reportedUserId && (
-          <span className="inline-flex items-center gap-2 rounded-full bg-brand-50 px-3 py-1.5 text-sm text-brand-800 ring-1 ring-brand-200">
+          <span className="inline-flex items-center gap-2 rounded-full bg-brand-50 px-3 py-1.5 text-sm text-accent ring-1 ring-brand-200">
             {t('admin.reportsAbout', { name: reportedUserName ?? t('admin.oneUser') })}
             <button
               aria-label={t('admin.showAllReports')}
-              onClick={() => (setPage(1), void navigate({ search: { tab: 'reports' } }))}
-              className="text-brand-700 hover:text-brand-900"
+              onClick={() => {
+                setPage(1);
+                void navigate({ search: { tab: 'reports' } });
+              }}
+              className="text-accent hover:underline"
             >
               ✕
             </button>
@@ -60,6 +69,8 @@ export function ReportsTab() {
 
       {reports.isPending ? (
         <PageSpinner />
+      ) : reports.isError ? (
+        <ErrorBox>{errorMessage(reports.error)}</ErrorBox>
       ) : reports.data?.totalCount === 0 ? (
         <EmptyState title={t('admin.noReports')}>{t('admin.noReportsHint')} 🎉</EmptyState>
       ) : (
@@ -92,7 +103,7 @@ function ReportRow({ report: r, onOpen }: { report: ReportResponse; onOpen: () =
         <div className="flex flex-wrap items-center gap-2">
           <Badge className="bg-amber-100 text-amber-800">{t(`reportReasons.${r.reason}`)}</Badge>
           {r.status === 'Resolved' && (
-            <Badge className={r.actionTaken === 'Banned' ? 'bg-red-100 text-red-700' : ''}>
+            <Badge className={r.actionTaken === 'Banned' ? 'bg-red-100 text-danger' : ''}>
               {r.actionTaken === 'Banned' ? t('admin.userSuspended') : t('admin.dismissed')}
             </Badge>
           )}
@@ -108,7 +119,7 @@ function ReportRow({ report: r, onOpen }: { report: ReportResponse; onOpen: () =
                 <Link
                   to="/ads/$adId"
                   params={{ adId: String(r.adId) }}
-                  className="text-brand-700 hover:underline"
+                  className="text-accent hover:underline"
                 />
               ),
             }}

@@ -2,7 +2,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { limits } from '@/lib/limits';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { errorMessage } from '@/api/fetcher';
+import { errorMessage, succeeded } from '@/api/fetcher';
 import {
   useAdminAddRole,
   useAdminBanUser,
@@ -38,12 +38,14 @@ export function ManageUser({ user, onDone }: { user: AdminUserResponse; onDone: 
   const banned = user.status === 'Banned';
   const error = ban.error ?? unban.error ?? addRole.error ?? removeRole.error ?? remove.error;
 
+  // Runs an action and refreshes the lists either way. A failure shows its error below (from the
+  // mutation); the result says whether it worked, so the dialog only closes on success.
+  // Earlier errors are cleared first: a failed suspension must not stay on screen after a role change worked.
   const run = async (action: () => Promise<unknown>) => {
-    try {
-      await action();
-    } finally {
-      await refresh();
-    }
+    for (const mutation of [ban, unban, addRole, removeRole, remove]) mutation.reset();
+    const ok = await succeeded(action());
+    await refresh();
+    return ok;
   };
 
   const toggleRole = (role: string) =>
@@ -67,7 +69,8 @@ export function ManageUser({ user, onDone }: { user: AdminUserResponse; onDone: 
               key={role}
               size="sm"
               variant={user.roles.includes(role) ? 'primary' : 'secondary'}
-              disabled={isSelf || isAdmin}
+              // A suspended account cannot become an admin (admins could then never lift it).
+              disabled={isSelf || isAdmin || (role === 'Admin' && banned)}
               loading={
                 (addRole.isPending && addRole.variables?.role === role) ||
                 (removeRole.isPending && removeRole.variables?.role === role)
@@ -119,7 +122,7 @@ export function ManageUser({ user, onDone }: { user: AdminUserResponse; onDone: 
                 onClick={() =>
                   run(() =>
                     ban.mutateAsync({ userId: user.id, data: { reason: reason.trim() || null } }),
-                  ).then(() => setReason(''))
+                  ).then((ok) => ok && setReason(''))
                 }
               >
                 {t('admin.suspend')}
@@ -152,12 +155,12 @@ export function ManageUser({ user, onDone }: { user: AdminUserResponse; onDone: 
             {history.data.map((h, i) => (
               <li
                 key={i}
-                className="flex flex-wrap justify-between gap-x-3 rounded bg-slate-50 px-3 py-1.5"
+                className="flex flex-wrap justify-between gap-x-3 rounded bg-subtle px-3 py-1.5"
               >
                 <span>
                   <span
                     className={
-                      h.action === 'Ban' ? 'font-medium text-red-700' : 'font-medium text-brand-700'
+                      h.action === 'Ban' ? 'font-medium text-danger' : 'font-medium text-accent'
                     }
                   >
                     {h.action === 'Ban' ? t('common.suspended') : t('admin.restored')}
@@ -174,17 +177,19 @@ export function ManageUser({ user, onDone }: { user: AdminUserResponse; onDone: 
       )}
 
       {canModerate && (
-        <section className="space-y-2 border-t border-slate-100 pt-4">
+        <section className="space-y-2 border-t border-line-soft pt-4">
           {confirmDelete ? (
             <div className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="text-red-700">
+              <span className="text-danger">
                 {t('admin.deleteConfirm', { name: user.userName })}
               </span>
               <Button
                 size="sm"
                 variant="danger"
                 loading={remove.isPending}
-                onClick={() => run(() => remove.mutateAsync({ userId: user.id })).then(onDone)}
+                onClick={() =>
+                  run(() => remove.mutateAsync({ userId: user.id })).then((ok) => ok && onDone())
+                }
               >
                 {t('admin.yesDelete')}
               </Button>
@@ -196,7 +201,7 @@ export function ManageUser({ user, onDone }: { user: AdminUserResponse; onDone: 
             <Button
               size="sm"
               variant="ghost"
-              className="text-red-600"
+              className="text-danger"
               onClick={() => setConfirmDelete(true)}
             >
               {t('admin.deleteAccount')}

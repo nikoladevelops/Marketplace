@@ -4,8 +4,10 @@ import { useTranslation } from 'react-i18next';
 import { useCreateAd } from '@/api/generated/endpoints/ads/ads';
 import { AdForm, emptyAdForm } from '@/components/AdForm';
 import { Card } from '@/components/ui';
-import { currentUserQuery, useCurrentUser } from '@/lib/auth';
+import { refreshAdLists } from '@/lib/ads';
+import { useCurrentUser } from '@/lib/auth';
 import { requireUser } from '@/lib/guards';
+import { usePageTitle } from '@/lib/title';
 
 export const Route = createFileRoute('/ads/new')({
   beforeLoad: ({ context, location }) => requireUser(context.queryClient, location.href),
@@ -14,6 +16,7 @@ export const Route = createFileRoute('/ads/new')({
 
 function NewAd() {
   const { t } = useTranslation();
+  usePageTitle(t('ad.newTitle'));
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const create = useCreateAd();
@@ -28,7 +31,7 @@ function NewAd() {
           <Link
             to="/users/$userName"
             params={{ userName: user.userName }}
-            className="inline-block pt-2 font-medium text-brand-700 hover:underline"
+            className="inline-block pt-2 font-medium text-accent hover:underline"
           >
             {t('ad.manageAds')}
           </Link>
@@ -52,8 +55,8 @@ function NewAd() {
         submitLabel={t('ad.publish')}
         onSubmit={async (request) => {
           const ad = await create.mutateAsync({ data: request });
-          await queryClient.invalidateQueries({ queryKey: currentUserQuery.queryKey });
           await navigate({ to: '/ads/$adId', params: { adId: String(ad.id) } });
+          void refreshAdLists(queryClient);
         }}
       />
     </div>

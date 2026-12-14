@@ -18,12 +18,15 @@
 		X-Frame-Options DENY
 		Referrer-Policy strict-origin-when-cross-origin
 		Permissions-Policy "camera=(), microphone=(), payment=()"
+		# Browsers only honour it over HTTPS: on a real domain, never fall back to plain HTTP for a year.
+		Strict-Transport-Security "max-age=31536000"
 		-Server
 	}
 
 	# Caddy replaces any X-Forwarded-For sent by the client with the real address,
 	# and the API only trusts that header from this proxy (ReverseProxy:TrustedNetworks).
-	@api path /api/* /hubs/* /files/* /health
+	# /health is not public: it costs a database query, and Docker asks the API container directly.
+	@api path /api/* /hubs/* /files/*
 	handle @api {
 		reverse_proxy api:8080
 	}
@@ -33,7 +36,7 @@
 
 		# Only our own scripts can run. Styles may be inline (the map library sets them),
 		# images may come from the OpenStreetMap tile servers.
-		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.tile.openstreetmap.org; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
 		# File names in /assets contain a hash of their content, so they can be cached forever.
 		@assets path /assets/*

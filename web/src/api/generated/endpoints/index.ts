@@ -6,4 +6,5 @@ export * from './categories/categories';
 export * from './chat/chat';
 export * from './profiles/profiles';
 export * from './recommendations/recommendations';
+export * from './saved/saved';
 export * from './uploads/uploads';

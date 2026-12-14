@@ -1,14 +1,16 @@
 import { Link } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { errorMessage } from '@/api/fetcher';
 import { useAdminListUsers } from '@/api/generated/endpoints/admin/admin';
 import type { AdminUserResponse } from '@/api/generated/model';
-import { Pagination } from '@/components/Pagination';
+import { Pagination, useKeepPageInRange } from '@/components/Pagination';
 import {
   Badge,
   Button,
   Card,
   EmptyState,
+  ErrorBox,
   Input,
   Modal,
   PageSpinner,
@@ -17,6 +19,7 @@ import {
 } from '@/components/ui';
 import { formatDate } from '@/lib/format';
 import { ManageUser } from './ManageUser';
+import { limits } from '@/lib/limits';
 
 type UserFilter = 'all' | 'reported' | 'banned';
 
@@ -40,6 +43,7 @@ export function UsersTab() {
     },
     { query: { placeholderData: (previous) => previous } },
   );
+  useKeepPageInRange(page, users.data?.totalPages, setPage);
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -53,14 +57,21 @@ export function UsersTab() {
         <form onSubmit={submit} className="flex flex-wrap items-center gap-3">
           <Input
             className="sm:max-w-xs"
+            type="search"
+            maxLength={limits.search}
+            aria-label={t('admin.searchPlaceholder')}
             placeholder={t('admin.searchPlaceholder')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
           <Select
             className="w-auto"
+            aria-label={t('admin.columns.roles')}
             value={role}
-            onChange={(e) => (setRole(e.target.value), setPage(1))}
+            onChange={(e) => {
+              setRole(e.target.value);
+              setPage(1);
+            }}
           >
             <option value="">{t('admin.anyRole')}</option>
             {(['Seller', 'Premium', 'Admin'] as const).map((r) => (
@@ -71,8 +82,12 @@ export function UsersTab() {
           </Select>
           <Select
             className="w-auto"
+            aria-label={t('admin.status')}
             value={filter}
-            onChange={(e) => (setFilter(e.target.value as UserFilter), setPage(1))}
+            onChange={(e) => {
+              setFilter(e.target.value as UserFilter);
+              setPage(1);
+            }}
           >
             <option value="all">{t('admin.everyone')}</option>
             <option value="reported">{t('admin.withReports')}</option>
@@ -86,12 +101,14 @@ export function UsersTab() {
 
       {users.isPending ? (
         <PageSpinner />
+      ) : users.isError ? (
+        <ErrorBox>{errorMessage(users.error)}</ErrorBox>
       ) : users.data?.totalCount === 0 ? (
         <EmptyState title={t('admin.noUsers')} />
       ) : (
         <Card className="overflow-x-auto p-0">
           <table className="w-full min-w-[44rem] text-left text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50 text-xs text-muted uppercase">
+            <thead className="border-b border-line bg-subtle text-xs text-muted uppercase">
               <tr>
                 <th className="px-4 py-3">{t('admin.columns.user')}</th>
                 <th className="px-4 py-3">{t('admin.columns.roles')}</th>
@@ -99,42 +116,51 @@ export function UsersTab() {
                 <th className="px-4 py-3">{t('admin.columns.reports')}</th>
                 <th className="px-4 py-3">{t('admin.columns.blockedBy')}</th>
                 <th className="px-4 py-3">{t('admin.columns.joined')}</th>
-                <th className="px-4 py-3" />
+                <th className="hidden px-4 py-3 sm:table-cell" />
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-line-soft">
               {users.data?.items.map((u) => (
                 <tr key={u.id} className={cn(u.status === 'Banned' && 'bg-red-50/50')}>
                   <td className="px-4 py-3">
                     <Link
                       to="/users/$userName"
                       params={{ userName: u.userName }}
-                      className="font-medium hover:underline"
+                      className="inline-block py-1 font-medium hover:underline"
                     >
                       {u.userName}
                     </Link>
                     <p className="text-xs text-muted">{u.email}</p>
+                    {/* On phones the last column is off screen: the button sits here instead. */}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="mt-2 sm:hidden"
+                      onClick={() => setSelected(u)}
+                    >
+                      {t('admin.manage')}
+                    </Button>
                   </td>
                   <td className="space-x-1 px-4 py-3">
                     {u.roles.map((r) => (
                       <Badge key={r}>{t(`roles.${r}`, { defaultValue: r })}</Badge>
                     ))}
                     {u.status === 'Banned' && (
-                      <Badge className="bg-red-100 text-red-700">{t('common.suspended')}</Badge>
+                      <Badge className="bg-red-100 text-danger">{t('common.suspended')}</Badge>
                     )}
                   </td>
                   <td className="px-4 py-3">{u.adCount}</td>
                   <td className="px-4 py-3">
                     {u.reportCount}
                     {u.pendingReportCount > 0 && (
-                      <span className="ml-1 text-xs font-semibold text-red-600">
+                      <span className="ml-1 text-xs font-semibold text-danger">
                         {t('admin.pending', { count: u.pendingReportCount })}
                       </span>
                     )}
                   </td>
                   <td className="px-4 py-3">{u.blockedByCount}</td>
                   <td className="px-4 py-3 text-muted">{formatDate(u.createdAtUtc)}</td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="hidden px-4 py-3 text-right sm:table-cell">
                     <Button variant="secondary" size="sm" onClick={() => setSelected(u)}>
                       {t('admin.manage')}
                     </Button>

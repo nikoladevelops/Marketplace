@@ -12,7 +12,7 @@ export function PageError() {
       <p className="mt-2 text-muted">{t('layout.errorText')}</p>
       <div className="mt-6 flex justify-center gap-3">
         <Button onClick={() => window.location.reload()}>{t('layout.reload')}</Button>
-        <Link to="/" className="self-center text-brand-700 hover:underline">
+        <Link to="/" className="self-center text-accent hover:underline">
           {t('common.backHome')}
         </Link>
       </div>

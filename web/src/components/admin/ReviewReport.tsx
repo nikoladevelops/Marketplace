@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { errorMessage } from '@/api/fetcher';
+import { errorMessage, succeeded } from '@/api/fetcher';
 import {
   useAdminGetReportChat,
   useAdminResolveReport,
@@ -21,13 +21,11 @@ export function ReviewReport({ id, onDone }: { id: number; onDone: () => void })
 
   const { report, messages } = log.data;
 
+  // On failure the dialog stays open and shows the error.
   async function act(action: 'Banned' | 'Dismissed') {
-    try {
-      await resolve.mutateAsync({ id, data: { action } });
-      onDone();
-    } finally {
-      await refresh();
-    }
+    const ok = await succeeded(resolve.mutateAsync({ id, data: { action } }));
+    await refresh();
+    if (ok) onDone();
   }
 
   return (
@@ -39,7 +37,7 @@ export function ReviewReport({ id, onDone }: { id: number; onDone: () => void })
         </p>
       </div>
 
-      <div className="max-h-80 space-y-2 overflow-y-auto rounded-lg border border-slate-200 p-3">
+      <div className="max-h-80 space-y-2 overflow-y-auto rounded-lg border border-line p-3">
         {messages.length === 0 && (
           <p className="text-center text-sm text-muted">{t('admin.noMessages')}</p>
         )}
@@ -47,13 +45,13 @@ export function ReviewReport({ id, onDone }: { id: number; onDone: () => void })
           const reported = m.senderUserName === report.reportedUserName;
           return (
             <div key={m.id} className={cn('flex flex-col', reported ? 'items-start' : 'items-end')}>
-              <span className="px-1 text-[11px] text-muted">
+              <span className="px-1 text-xs text-muted">
                 {m.senderUserName} · {formatDate(m.sentAtUtc)} {formatTime(m.sentAtUtc)}
               </span>
               <div
                 className={cn(
                   'max-w-[85%] rounded-2xl px-3 py-1.5 text-sm whitespace-pre-wrap break-words',
-                  reported ? 'bg-red-50 ring-1 ring-red-100' : 'bg-slate-100',
+                  reported ? 'bg-red-50 ring-1 ring-red-100' : 'bg-fill',
                 )}
               >
                 {m.body}

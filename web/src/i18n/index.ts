@@ -2,6 +2,7 @@ import i18n from 'i18next';
 import { initReactI18next, useTranslation } from 'react-i18next';
 import { bg } from './bg';
 import { en } from './en';
+import { storage } from '@/lib/storage';
 
 // The site speaks English (default) and Bulgarian. The choice is remembered in this browser, sent to
 // the API as Accept-Language (so its error messages and AI listings match) and set on <html lang>.
@@ -11,7 +12,7 @@ export type Language = (typeof languages)[number];
 const storageKey = 'marketplace.language';
 
 function savedLanguage(): Language {
-  const saved = typeof localStorage === 'undefined' ? null : localStorage.getItem(storageKey);
+  const saved = storage.get(storageKey);
   return languages.find((l) => l === saved) ?? 'en';
 }
 
@@ -29,7 +30,7 @@ const syncDocument = (language: string) => {
 syncDocument(i18n.language);
 
 export function setLanguage(language: Language) {
-  localStorage.setItem(storageKey, language);
+  storage.set(storageKey, language);
   syncDocument(language);
   return i18n.changeLanguage(language);
 }

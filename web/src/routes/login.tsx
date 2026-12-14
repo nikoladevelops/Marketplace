@@ -1,4 +1,3 @@
-import { useQueryClient } from '@tanstack/react-query';
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -6,22 +5,26 @@ import { ApiError, errorMessage } from '@/api/fetcher';
 import { useLogin } from '@/api/generated/endpoints/auth/auth';
 import type { ProofOfWork } from '@/api/generated/model';
 import { Button, Card, ErrorBox, Field, Input } from '@/components/ui';
-import { currentUserQuery } from '@/lib/auth';
+import { useSignedIn } from '@/lib/auth';
 import { solveChallenge } from '@/lib/challenge';
-import { safeRedirect } from '@/lib/guards';
+import { requireGuest, safeRedirect } from '@/lib/guards';
+import { limits } from '@/lib/limits';
+import { usePageTitle } from '@/lib/title';
 
 export const Route = createFileRoute('/login')({
   validateSearch: (s: Record<string, unknown>) => ({
     redirect: typeof s.redirect === 'string' ? s.redirect : undefined,
   }),
+  beforeLoad: ({ context, search }) => requireGuest(context.queryClient, search.redirect),
   component: Login,
 });
 
 function Login() {
   const { t } = useTranslation();
+  usePageTitle(t('header.signIn'));
   const { redirect } = Route.useSearch();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  const signedIn = useSignedIn();
   const login = useLogin();
   const [form, setForm] = useState({ login: '', password: '', rememberMe: true });
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +46,7 @@ function Login() {
         if (!(err instanceof ApiError && err.code === 'challenge_required')) throw err;
         await signIn(await solveChallenge());
       }
-      await queryClient.invalidateQueries({ queryKey: currentUserQuery.queryKey });
+      await signedIn();
       await navigate({ to: safeRedirect(redirect) });
     } catch (err) {
       setError(
@@ -68,6 +71,7 @@ function Login() {
             <Input
               autoComplete="username"
               value={form.login}
+              maxLength={limits.login}
               onChange={(e) => setForm({ ...form, login: e.target.value })}
               required
               autoFocus
@@ -78,6 +82,7 @@ function Login() {
               type="password"
               autoComplete="current-password"
               value={form.password}
+              maxLength={limits.password.max}
               onChange={(e) => setForm({ ...form, password: e.target.value })}
               required
             />
@@ -98,7 +103,7 @@ function Login() {
         </form>
         <p className="text-center text-sm text-muted">
           {t('login.newHere')}{' '}
-          <Link to="/register" className="font-medium text-brand-700 hover:underline">
+          <Link to="/register" className="font-medium text-accent hover:underline">
             {t('login.createAccount')}
           </Link>
         </p>

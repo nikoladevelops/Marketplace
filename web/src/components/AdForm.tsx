@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react';
+import { useBlocker } from '@tanstack/react-router';
+import { useRef, useState, type FormEvent } from 'react';
 import { formErrors } from '@/lib/forms';
 import { limits } from '@/lib/limits';
 import { useTranslation } from 'react-i18next';
@@ -9,8 +10,7 @@ import type { AdWriteRequest } from '@/api/generated/model';
 import { useCategories } from '@/lib/categories';
 import { LocationPicker } from './Map';
 import { Button, Card, ErrorBox, Field, Input, Notice, Select, Spinner, Textarea, cn } from './ui';
-
-const MAX_BYTES = 5 * 1024 * 1024;
+import { amount } from '@/lib/search';
 
 // An uploaded picture. `file` is kept for new uploads so the AI can look at them.
 type FormImage = { id: string; url: string; file?: File };
@@ -37,17 +37,24 @@ export const emptyAdForm: AdFormValues = {
 
 // Shared by "Create ad" and "Edit ad". Pictures are uploaded as soon as they are picked
 // (POST /api/uploads/images); the ad itself only sends their ids.
+// canAddPhotos is false when an admin edits someone else's ad: an ad can only use photos its owner
+// uploaded, so the admin may reorder or remove photos but not add any (the save would be refused).
 export function AdForm({
   initial,
   submitLabel,
   onSubmit,
+  canAddPhotos = true,
 }: {
   initial: AdFormValues;
   submitLabel: string;
   onSubmit: (request: AdWriteRequest) => Promise<void>;
+  canAddPhotos?: boolean;
 }) {
   const { t } = useTranslation();
+  const [start] = useState(initial);
   const [values, setValues] = useState(initial);
+  // Set while the ad is being saved: onSubmit navigates to the ad, which must not ask "leave?".
+  const saving = useRef(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -58,14 +65,24 @@ export function AdForm({
   const upload = useUploadImage();
   const ai = useGenerateListingDraft();
 
+  // Leaving with unsaved changes asks first: links, the back button and closing the tab.
+  const unsaved = () => values !== start && !saving.current;
+  useBlocker({
+    shouldBlockFn: () => unsaved() && !window.confirm(t('adForm.leaveConfirm')),
+    enableBeforeUnload: unsaved,
+  });
+
   const set = <K extends keyof AdFormValues>(key: K, value: AdFormValues[K]) =>
     setValues((v) => ({ ...v, [key]: value }));
 
   async function addFiles(files: FileList | null) {
     if (!files) return;
     setFormError(null);
-    for (const file of Array.from(files).slice(0, limits.adImages - values.images.length)) {
-      if (file.size > MAX_BYTES) {
+    const free = limits.adImages - values.images.length;
+    const skipped = files.length - free;
+    if (skipped > 0) setFormError(t('adForm.tooMany', { count: skipped, max: limits.adImages }));
+    for (const file of Array.from(files).slice(0, free)) {
+      if (file.size > limits.photoBytes) {
         setFormError(t('adForm.tooLarge', { name: file.name }));
         continue;
       }
@@ -115,17 +132,19 @@ export function AdForm({
     setErrors({});
     setFormError(null);
 
-    const price = Number(values.price);
+    const price = amount(values.price) ?? NaN;
     const local: Record<string, string> = {};
     if (values.images.length === 0) local.imageIds = t('adForm.needPhoto');
     if (!values.categoryId) local.categoryId = t('adForm.needCategory');
-    if (!Number.isFinite(price) || price < 1) local.price = t('adForm.needPrice');
+    if (!Number.isFinite(price) || price < limits.price.min) local.price = t('adForm.needPrice');
+    else if (price > limits.price.max) local.price = t('adForm.priceTooHigh');
     if (Object.keys(local).length > 0) {
       setErrors(local);
       return;
     }
 
     setSubmitting(true);
+    saving.current = true;
     try {
       await onSubmit({
         title: values.title.trim(),
@@ -138,7 +157,15 @@ export function AdForm({
         imageIds: values.images.map((i) => i.id),
       });
     } catch (error) {
-      const { form, ...fields } = formErrors(error);
+      saving.current = false;
+      const { form, ...fields } = formErrors(error, 'form', [
+        'title',
+        'description',
+        'price',
+        'location',
+        'categoryId',
+        'imageIds',
+      ]);
       setErrors(fields);
       setFormError(form ?? null);
     } finally {
@@ -171,7 +198,7 @@ export function AdForm({
           {values.images.map((image, i) => (
             <div
               key={image.id}
-              className="group relative aspect-square overflow-hidden rounded-xl bg-slate-100 ring-1 ring-slate-200"
+              className="group relative aspect-square overflow-hidden rounded-xl bg-fill ring-1 ring-line"
             >
               <img src={image.url} alt="" className="size-full object-cover" />
               {i === 0 && (
@@ -185,7 +212,7 @@ export function AdForm({
                   <button
                     type="button"
                     onClick={() => makeMain(image.id)}
-                    className="flex-1 rounded-md bg-white/90 px-2 py-1 text-xs shadow"
+                    className="flex-1 rounded-md bg-card/90 px-2 py-1.5 text-xs shadow"
                   >
                     {t('adForm.makeCover')}
                   </button>
@@ -193,7 +220,7 @@ export function AdForm({
                 <button
                   type="button"
                   onClick={() => removeImage(image.id)}
-                  className="rounded-md bg-white/90 px-2 py-1 text-xs text-red-600 shadow"
+                  className="rounded-md bg-card/90 px-2 py-1.5 text-xs text-danger shadow"
                 >
                   {t('common.remove')}
                 </button>
@@ -201,11 +228,11 @@ export function AdForm({
             </div>
           ))}
 
-          {values.images.length < limits.adImages && (
+          {canAddPhotos && values.images.length < limits.adImages && (
             <label
               className={cn(
-                'flex aspect-square cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed text-sm text-muted transition hover:border-brand-500 hover:text-brand-700',
-                errors.imageIds ? 'border-red-300' : 'border-slate-300',
+                'flex aspect-square cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed text-sm text-muted transition hover:border-brand-500 hover:text-accent',
+                errors.imageIds ? 'border-red-300' : 'border-line-strong',
               )}
             >
               {upload.isPending ? <Spinner /> : <span className="text-2xl">+</span>}
@@ -225,7 +252,7 @@ export function AdForm({
             </label>
           )}
         </div>
-        {errors.imageIds && <p className="text-sm text-red-600">{errors.imageIds}</p>}
+        {errors.imageIds && <p className="text-sm text-danger">{errors.imageIds}</p>}
         {aiNotice && <Notice>{aiNotice}</Notice>}
         {!newFiles && values.images.length > 0 && (
           <p className="text-xs text-muted">{t('adForm.aiNeedsNewPhotos')}</p>
@@ -264,12 +291,11 @@ export function AdForm({
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={t('adForm.price')} error={errors.price}>
+            {/* Text, not type="number": many browsers refuse "12,50" there and report an empty value. */}
             <Input
-              type="number"
               inputMode="decimal"
-              min={1}
-              max={1000000}
-              step="0.01"
+              autoComplete="off"
+              maxLength={13}
               value={values.price}
               onChange={(e) => set('price', e.target.value)}
             />
@@ -303,7 +329,7 @@ export function AdForm({
           {values.coords && (
             <>
               <span className="text-sm text-muted">
-                {values.coords.lat}, {values.coords.lng}
+                {values.coords.lat.toFixed(5)}, {values.coords.lng.toFixed(5)}
               </span>
               <Button variant="ghost" size="sm" onClick={() => set('coords', null)}>
                 {t('adForm.clearPin')}

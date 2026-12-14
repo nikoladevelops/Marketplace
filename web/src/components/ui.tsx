@@ -22,10 +22,24 @@ type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
 const variants: Record<Variant, string> = {
   primary: 'bg-brand-600 text-white hover:bg-brand-700 shadow-sm',
-  secondary: 'bg-white text-ink ring-1 ring-slate-200 hover:bg-slate-50 shadow-sm',
-  ghost: 'text-ink hover:bg-slate-100',
+  secondary: 'bg-card text-ink ring-1 ring-line hover:bg-subtle shadow-sm',
+  ghost: 'text-ink hover:bg-fill',
   danger: 'bg-red-600 text-white hover:bg-red-700 shadow-sm',
 };
+
+// The look of a button, for links that look like one (<Link className={buttonClass()}>): a <button>
+// inside an <a> is invalid HTML, and screen readers announce it twice.
+export const buttonClass = ({
+  variant = 'primary',
+  size = 'md',
+  className,
+}: { variant?: Variant; size?: 'sm' | 'md'; className?: string } = {}) =>
+  cn(
+    'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500',
+    size === 'sm' ? 'px-3 py-1.5 text-sm' : 'px-4 py-2.5 text-sm sm:py-2',
+    variants[variant],
+    className,
+  );
 
 export function Button({
   variant = 'primary',
@@ -45,12 +59,7 @@ export function Button({
       type="button"
       {...props}
       disabled={disabled || loading}
-      className={cn(
-        'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500',
-        size === 'sm' ? 'px-3 py-1.5 text-sm' : 'px-4 py-2.5 text-sm sm:py-2',
-        variants[variant],
-        className,
-      )}
+      className={buttonClass({ variant, size, className })}
     >
       {loading && <Spinner className="size-4" />}
       {children}
@@ -60,7 +69,7 @@ export function Button({
 
 // text-base on phones: iOS Safari zooms into the page when an input smaller than 16px gets focus.
 const fieldClass =
-  'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm shadow-sm placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:bg-slate-50';
+  'w-full rounded-lg border border-line-strong bg-card px-3 py-2 text-base sm:text-sm shadow-sm placeholder:text-muted focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:bg-subtle';
 
 // Inside a <Field>, a control gets the id its label points to, and is described by the field's hint
 // or error. Screen readers then announce "Title" as the name and the hint or error after it.
@@ -106,7 +115,7 @@ export function Field({
       </label>
       <FieldContext value={{ id, noteId, invalid: Boolean(error) }}>{children}</FieldContext>
       {error ? (
-        <p id={noteId} className="text-sm text-red-600">
+        <p id={noteId} className="text-sm text-danger">
           {error}
         </p>
       ) : hint ? (
@@ -119,7 +128,7 @@ export function Field({
 }
 
 export const Card = ({ className, children }: { className?: string; children: ReactNode }) => (
-  <div className={cn('rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200/70', className)}>
+  <div className={cn('rounded-2xl bg-card p-5 shadow-sm ring-1 ring-line/70', className)}>
     {children}
   </div>
 );
@@ -127,7 +136,7 @@ export const Card = ({ className, children }: { className?: string; children: Re
 export const Badge = ({ className, children }: { className?: string; children: ReactNode }) => (
   <span
     className={cn(
-      'inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700',
+      'inline-flex items-center rounded-full bg-fill px-2.5 py-0.5 text-xs font-medium text-ink',
       className,
     )}
   >
@@ -161,21 +170,21 @@ export const PageSpinner = () => (
 export const ErrorBox = ({ children }: { children: ReactNode }) => (
   <div
     role="alert"
-    className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700 ring-1 ring-red-200"
+    className="rounded-lg bg-red-50 px-4 py-3 text-sm text-danger ring-1 ring-red-200"
   >
     {children}
   </div>
 );
 
 export const Notice = ({ children }: { children: ReactNode }) => (
-  <div className="rounded-lg bg-brand-50 px-4 py-3 text-sm text-brand-800 ring-1 ring-brand-200">
+  <div className="rounded-lg bg-brand-50 px-4 py-3 text-sm text-accent ring-1 ring-brand-200">
     {children}
   </div>
 );
 
 export function EmptyState({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <div className="rounded-2xl border-2 border-dashed border-slate-200 px-6 py-14 text-center">
+    <div className="rounded-2xl border-2 border-dashed border-line px-6 py-14 text-center">
       <p className="font-medium text-ink">{title}</p>
       {children && <div className="mt-2 text-sm text-muted">{children}</div>}
     </div>
@@ -209,14 +218,14 @@ export function Modal({
       ref={ref}
       onClose={onClose}
       onClick={(e) => e.target === ref.current && onClose()}
-      className="m-auto max-h-[calc(100dvh-2rem)] w-[min(36rem,calc(100vw-2rem))] rounded-2xl p-0 shadow-xl backdrop:bg-slate-900/40"
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[min(36rem,calc(100vw-2rem))] rounded-2xl bg-card p-0 text-ink shadow-xl backdrop:bg-slate-900/40 dark:ring-1 dark:ring-line"
     >
       <div className="p-5 sm:p-6">
         <div className="mb-4 flex items-start justify-between gap-4">
           <h2 className="text-lg font-semibold">{title}</h2>
           <button
             onClick={onClose}
-            className="rounded-md p-1 text-muted hover:bg-slate-100"
+            className="rounded-md p-1 text-muted hover:bg-fill"
             aria-label={t('common.close')}
           >
             ✕
@@ -252,8 +261,8 @@ export function Avatar({
   ) : (
     <span
       aria-hidden
-      className="inline-flex shrink-0 items-center justify-center rounded-full bg-brand-100 font-semibold uppercase text-brand-800"
-      style={{ width: size, height: size, fontSize: size * 0.4 }}
+      className="inline-flex shrink-0 items-center justify-center rounded-full bg-brand-100 font-semibold uppercase text-accent"
+      style={{ width: size, height: size, fontSize: Math.max(12, size * 0.4) }}
     >
       {name.slice(0, 1)}
     </span>
@@ -261,9 +270,11 @@ export function Avatar({
 }
 
 export const menuItemClass =
-  'block w-full px-4 py-2 text-left text-sm hover:bg-slate-50 disabled:opacity-50 disabled:hover:bg-transparent';
+  'block w-full px-4 py-2 text-left text-sm hover:bg-subtle disabled:opacity-50 disabled:hover:bg-transparent';
 
-// A button that opens a small menu below it. Clicking an item or anywhere outside closes it.
+// A button that opens a small list of links and actions (account menu, chat actions). It is a
+// disclosure, not an ARIA "menu": that role promises arrow-key navigation between menuitems, while
+// these are ordinary links and buttons reached with Tab. Escape closes it and returns focus to the button.
 export function Dropdown({
   label,
   trigger,
@@ -277,31 +288,44 @@ export function Dropdown({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const id = useId();
 
   useEffect(() => {
     if (!open) return;
     const closeOnOutsideClick = (e: MouseEvent) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false);
     };
+    const closeOnEscape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setOpen(false);
+      button.current?.focus();
+    };
     document.addEventListener('click', closeOnOutsideClick);
-    return () => document.removeEventListener('click', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('click', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
   }, [open]);
 
   return (
     <div ref={ref} className="relative">
       <button
+        ref={button}
+        type="button"
         onClick={() => setOpen(!open)}
         aria-label={label}
-        aria-haspopup="menu"
         aria-expanded={open}
+        aria-controls={id}
         className={triggerClassName}
       >
         {trigger}
       </button>
       {open && (
         <div
-          role="menu"
-          className="absolute right-0 z-10 mt-2 w-56 overflow-hidden rounded-xl bg-white py-1 shadow-lg ring-1 ring-slate-200"
+          id={id}
+          className="absolute right-0 z-10 mt-2 w-56 overflow-hidden rounded-xl bg-card py-1 shadow-lg ring-1 ring-line"
           onClick={() => setOpen(false)}
         >
           {children}
@@ -331,7 +355,7 @@ export function ArrowButton({
       onDoubleClick={(e) => e.stopPropagation()}
       aria-label={label}
       className={cn(
-        'absolute top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/85 text-xl shadow hover:bg-white',
+        'absolute top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-card/85 text-xl shadow hover:bg-card',
         side === 'left' ? 'left-3' : 'right-3',
         className,
       )}

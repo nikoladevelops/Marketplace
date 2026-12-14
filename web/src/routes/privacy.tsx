@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { Trans, useTranslation } from 'react-i18next';
 import { Card } from '@/components/ui';
+import { usePageTitle } from '@/lib/title';
 
 export const Route = createFileRoute('/privacy')({ component: Privacy });
 
@@ -14,6 +15,7 @@ const sections = [
 
 function Privacy() {
   const { t } = useTranslation();
+  usePageTitle(t('privacy.title'));
   return (
     <div className="mx-auto max-w-2xl space-y-6 sm:py-6">
       <h1 className="text-2xl font-semibold">{t('privacy.title')}</h1>

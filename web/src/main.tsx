@@ -1,12 +1,17 @@
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { RouterProvider, createRouter } from '@tanstack/react-router';
+import {
+  RouterProvider,
+  createRouter,
+  parseSearchWith,
+  stringifySearchWith,
+} from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/inter';
 import { ApiError } from './api/fetcher';
 import { PageError } from './components/PageError';
 import { i18n } from './i18n';
-import { currentUserQuery } from './lib/auth';
+import { currentUserQuery, endSuspendedSession } from './lib/auth';
 import { routeTree } from './routeTree.gen';
 import './styles.css';
 
@@ -15,7 +20,7 @@ import './styles.css';
 function onApiError(error: unknown) {
   if (!(error instanceof ApiError)) return;
   if (error.code === 'account_banned') {
-    queryClient.setQueryData(currentUserQuery.queryKey, null);
+    void endSuspendedSession(queryClient);
     void router.navigate({ to: '/suspended' });
   } else if (error.status === 401 && queryClient.getQueryData(currentUserQuery.queryKey)) {
     void queryClient.invalidateQueries({ queryKey: currentUserQuery.queryKey });
@@ -42,6 +47,11 @@ const router = createRouter({
   routeTree,
   context: { queryClient },
   defaultPreload: 'intent',
+  // Plain query strings (?q=3500&page=2) instead of the router's JSON values (?q=%223500%22): the
+  // links people share stay readable. Numbers and true/false still arrive typed; each route's
+  // validateSearch (lib/search.ts) turns them into what it needs.
+  parseSearch: parseSearchWith((value) => value),
+  stringifySearch: stringifySearchWith(JSON.stringify),
   scrollRestoration: true,
   defaultErrorComponent: PageError,
 });

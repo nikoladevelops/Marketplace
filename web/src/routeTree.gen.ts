@@ -14,6 +14,7 @@ import { Route as AdminRouteImport } from './routes/admin'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as RegisterRouteImport } from './routes/register'
+import { Route as SavedRouteImport } from './routes/saved'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SuspendedRouteImport } from './routes/suspended'
 import { Route as AdsNewRouteImport } from './routes/ads/new'
@@ -46,6 +47,11 @@ const PrivacyRoute = PrivacyRouteImport.update({
 const RegisterRoute = RegisterRouteImport.update({
   id: '/register',
   path: '/register',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SavedRoute = SavedRouteImport.update({
+  id: '/saved',
+  path: '/saved',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsRoute = SettingsRouteImport.update({
@@ -95,6 +101,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/privacy': typeof PrivacyRoute
   '/register': typeof RegisterRoute
+  '/saved': typeof SavedRoute
   '/settings': typeof SettingsRoute
   '/suspended': typeof SuspendedRoute
   '/ads/new': typeof AdsNewRoute
@@ -110,6 +117,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/privacy': typeof PrivacyRoute
   '/register': typeof RegisterRoute
+  '/saved': typeof SavedRoute
   '/settings': typeof SettingsRoute
   '/suspended': typeof SuspendedRoute
   '/ads/new': typeof AdsNewRoute
@@ -126,6 +134,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/privacy': typeof PrivacyRoute
   '/register': typeof RegisterRoute
+  '/saved': typeof SavedRoute
   '/settings': typeof SettingsRoute
   '/suspended': typeof SuspendedRoute
   '/ads/new': typeof AdsNewRoute
@@ -143,6 +152,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/privacy'
     | '/register'
+    | '/saved'
     | '/settings'
     | '/suspended'
     | '/ads/new'
@@ -158,6 +168,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/privacy'
     | '/register'
+    | '/saved'
     | '/settings'
     | '/suspended'
     | '/ads/new'
@@ -173,6 +184,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/privacy'
     | '/register'
+    | '/saved'
     | '/settings'
     | '/suspended'
     | '/ads/new'
@@ -189,6 +201,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   PrivacyRoute: typeof PrivacyRoute
   RegisterRoute: typeof RegisterRoute
+  SavedRoute: typeof SavedRoute
   SettingsRoute: typeof SettingsRoute
   SuspendedRoute: typeof SuspendedRoute
   AdsNewRoute: typeof AdsNewRoute
@@ -234,6 +247,13 @@ declare module '@tanstack/react-router' {
       path: '/register'
       fullPath: '/register'
       preLoaderRoute: typeof RegisterRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/saved': {
+      id: '/saved'
+      path: '/saved'
+      fullPath: '/saved'
+      preLoaderRoute: typeof SavedRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings': {
@@ -301,6 +321,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   PrivacyRoute: PrivacyRoute,
   RegisterRoute: RegisterRoute,
+  SavedRoute: SavedRoute,
   SettingsRoute: SettingsRoute,
   SuspendedRoute: SuspendedRoute,
   AdsNewRoute: AdsNewRoute,
