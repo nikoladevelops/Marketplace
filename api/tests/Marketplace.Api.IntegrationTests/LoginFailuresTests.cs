@@ -2,14 +2,14 @@ using Marketplace.Api.Features.Auth;
 
 namespace Marketplace.Api.IntegrationTests;
 
-// Wrong passwords for logins without an account are counted in memory. Random logins sent from many
+// Wrong passwords are counted in memory, per login. Random logins sent from many
 // addresses must not make that memory grow without end.
-public sealed class UnknownLoginFailuresTests
+public sealed class LoginFailuresTests
 {
     [Fact]
     public void Counts_per_login_ignoring_case()
     {
-        using var failures = new UnknownLoginFailures();
+        using var failures = new LoginFailures();
 
         failures.Add("Nobody@Example.com");
         failures.Add("nobody@example.com");
@@ -19,9 +19,21 @@ public sealed class UnknownLoginFailuresTests
     }
 
     [Fact]
+    public void A_successful_sign_in_resets_the_count()
+    {
+        using var failures = new LoginFailures();
+        failures.Add("anna");
+        failures.Add("anna");
+
+        failures.Reset("ANNA");
+
+        failures.Count("anna").ShouldBe(0);
+    }
+
+    [Fact]
     public void Keeps_at_most_its_limit_of_logins()
     {
-        using var failures = new UnknownLoginFailures(maxLogins: 100);
+        using var failures = new LoginFailures(maxLogins: 100);
 
         for (int i = 0; i < 10_000; i++)
         {

@@ -23,6 +23,9 @@ public static partial class Translations
         ["Use letters and digits, with '_', '-' or '.' only between them."] = "Използвайте букви и цифри; „_“, „-“ и „.“ само между тях.",
         ["This user name is reserved. Please choose another one."] = "Това потребителско име е запазено. Моля, изберете друго.",
         ["Enter a valid email address."] = "Въведете валиден имейл адрес.",
+        ["Password reset by email is not set up on this site. Please ask an administrator to set a new password."] =
+            "Възстановяването на парола по имейл не е настроено на този сайт. Помолете администратор да ви зададе нова парола.",
+        ["This link is invalid or has expired. Please ask for a new one."] = "Тази връзка е невалидна или е изтекла. Моля, поискайте нова.",
         ["You cannot do this to your own account."] = "Не можете да направите това със собствения си профил.",
         ["Administrators can only be changed from the server command line (dotnet run -- user:remove-role)."] =
             "Администраторите се променят само от командния ред на сървъра (dotnet run -- user:remove-role).",

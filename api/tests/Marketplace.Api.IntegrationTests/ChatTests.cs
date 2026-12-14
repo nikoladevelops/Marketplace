@@ -260,13 +260,27 @@ public sealed class ChatTests(ApiFactory factory) : IClassFixture<ApiFactory>
                 connections.Add(allowed);
             }
 
+            // The server aborts the extra connection right after its handshake. Depending on timing the
+            // client sees that while starting (StartAsync fails) or just after (no Closed event if it raced
+            // the start), so the test waits for the end state instead of an event.
             var oneTooMany = Connect(tokens.AccessToken);
-            var closed = new TaskCompletionSource();
-            oneTooMany.Closed += _ => { closed.TrySetResult(); return Task.CompletedTask; };
             connections.Add(oneTooMany);
-            await oneTooMany.StartAsync();
 
-            await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            try
+            {
+                await oneTooMany.StartAsync();
+            }
+            catch (Exception)
+            {
+                // Refused while starting: also fine.
+            }
+
+            for (int i = 0; i < 200 && oneTooMany.State != HubConnectionState.Disconnected; i++)
+            {
+                await Task.Delay(50);
+            }
+
+            oneTooMany.State.ShouldBe(HubConnectionState.Disconnected);
             connections.Take(ChatConnections.MaxPerUser).ShouldAllBe(c => c.State == HubConnectionState.Connected);
         }
         finally

@@ -242,7 +242,6 @@ public static class Commands
         }
 
         // ResetPasswordAsync already gave the user a new security stamp: every session has ended.
-        await users.ResetAccessFailedCountAsync(user);
         Console.WriteLine($"New password set for {user.UserName}. They were signed out everywhere.");
         return 0;
     }

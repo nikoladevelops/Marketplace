@@ -15,6 +15,8 @@
     <PackageVersion Include="Microsoft.Extensions.AI" Version="11.1.0" />
     <PackageVersion Include="Microsoft.Extensions.AI.OpenAI" Version="11.1.0" />
     <PackageVersion Include="DotNetEnv" Version="3.2.0" />
+    <!-- Sends the password reset emails (Microsoft recommends it over System.Net.Mail.SmtpClient). -->
+    <PackageVersion Include="MailKit" Version="5.1.0" />
     <!-- Decodes and re-encodes uploaded photos (MIT licence). NoDependencies: works without fontconfig. -->
     <PackageVersion Include="SkiaSharp" Version="4.159.0" />
     <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />

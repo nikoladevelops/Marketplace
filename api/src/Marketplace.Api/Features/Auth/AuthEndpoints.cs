@@ -115,42 +115,36 @@ public static class AuthEndpoints
 
     private static async Task<IResult> LoginAsync(
         LoginRequest request, bool? useCookies, Challenges challenges, SignInManager<AppUser> signIn, UserManager<AppUser> users,
-        AppDbContext db, UnknownLoginFailures unknownLogins)
+        LoginFailures failures)
     {
         string login = TextRules.Clean(request.Login);
-        AppUser? user = login.Contains('@') ? await users.FindByEmailAsync(login) : await users.FindByNameAsync(login);
-
-        // An unknown login gets the same answers as a real one, so nobody can probe which emails are
-        // registered: "wrong user name or password", the security check after a few attempts (counted
-        // in memory, as there is no account to count on), and a password hash that takes as long as a real check.
-        if (user is null)
-        {
-            if (unknownLogins.Count(login) >= FailedLoginsBeforeChallenge && !challenges.TryUse(request.Proof))
-            {
-                return ChallengeRequired();
-            }
-
-            users.PasswordHasher.HashPassword(new AppUser(), request.Password);
-            unknownLogins.Add(login);
-
-            return InvalidLogin();
-        }
 
         // Brute-force protection without a lockout: user names are public, so a lockout would let anyone
         // lock every seller out. After a few wrong passwords, guessing needs a solved challenge per attempt.
-        // The check runs before the password check, so it reveals nothing about the password.
-        if (user.AccessFailedCount >= FailedLoginsBeforeChallenge && !challenges.TryUse(request.Proof))
+        // Checked before looking the account up, and counted per login whether the account exists or not
+        // (see LoginFailures), so the answers never tell which emails or user names are registered.
+        if (failures.Count(login) >= FailedLoginsBeforeChallenge && !challenges.TryUse(request.Proof))
         {
             return ChallengeRequired();
         }
 
-        signIn.AuthenticationScheme = useCookies == true ? IdentityConstants.ApplicationScheme : IdentityConstants.BearerScheme;
+        AppUser? user = login.Contains('@') ? await users.FindByEmailAsync(login) : await users.FindByNameAsync(login);
 
-        // A successful sign-in resets AccessFailedCount (Identity does that).
+        if (user is null)
+        {
+            // As slow as checking a real password.
+            users.PasswordHasher.HashPassword(new AppUser(), request.Password);
+            failures.Add(login);
+
+            return InvalidLogin();
+        }
+
+        signIn.AuthenticationScheme = useCookies == true ? IdentityConstants.ApplicationScheme : IdentityConstants.BearerScheme;
         SignInResult result = await signIn.PasswordSignInAsync(user, request.Password, isPersistent: request.RememberMe, lockoutOnFailure: false);
 
         if (result.Succeeded)
         {
+            failures.Reset(login);
             // The sign-in already wrote the cookie or the token JSON to the response.
             return TypedResults.Empty;
         }
@@ -161,9 +155,7 @@ public static class AuthEndpoints
             return Problems.Forbidden(SessionValidationMiddleware.BannedErrorCode, "This account has been suspended.");
         }
 
-        // One UPDATE, so parallel wrong guesses cannot overwrite each other's count.
-        await db.Users.Where(u => u.Id == user.Id)
-            .ExecuteUpdateAsync(s => s.SetProperty(u => u.AccessFailedCount, u => u.AccessFailedCount + 1));
+        failures.Add(login);
 
         return InvalidLogin();
     }

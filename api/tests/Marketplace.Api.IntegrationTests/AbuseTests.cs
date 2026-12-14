@@ -34,6 +34,23 @@ public sealed class AbuseTests(ApiFactory factory) : IClassFixture<ApiFactory>
         unknownAnswers.ShouldBe(realAnswers);
     }
 
+    // Failures on a user name must not make the account's email ask for the check too: that would
+    // tell anyone which email belongs to a (public) user name.
+    [Fact]
+    public async Task Wrong_passwords_on_a_user_name_do_not_reveal_its_email()
+    {
+        TestUser real = await factory.CreateUserAsync();
+        HttpClient client = factory.CreateClient();
+
+        for (int i = 0; i < 4; i++)
+        {
+            (await LoginAsync(client, real.UserName)).StatusCode.ShouldBeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.PreconditionRequired);
+        }
+
+        (await LoginAsync(client, real.UserName)).StatusCode.ShouldBe(HttpStatusCode.PreconditionRequired);
+        (await LoginAsync(client, real.Email)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
     [Fact]
     public async Task A_suspended_user_can_still_sign_out()
     {

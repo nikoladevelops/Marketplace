@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Marketplace.Api.Domain;
 using Marketplace.Api.Infrastructure.Database;
+using Marketplace.Api.Infrastructure.Email;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -23,6 +24,7 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
     public string StoragePath { get; } = Path.Combine(Path.GetTempPath(), "marketplace-tests", Guid.NewGuid().ToString("N"));
     public FakeChatClient Ai { get; } = new();
+    public FakeMailer Mail { get; } = new();
 
     // The API's clock. Tests can move it, e.g. to let a challenge expire. It starts at the real time.
     public FakeTimeProvider Time { get; } = new(DateTimeOffset.UtcNow);
@@ -58,6 +60,9 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
             ["RateLimits:EditsPerMinute"] = "10000",
             ["Ai:Endpoint"] = "http://fake-ai.invalid/v1",
             ["Ai:Model"] = "fake",
+            ["Email:SmtpHost"] = "smtp.invalid",
+            ["Email:From"] = "Marketplace <no-reply@example.com>",
+            ["Email:SiteUrl"] = "https://market.example.com",
         };
 
         AddSettings(settings);
@@ -72,6 +77,7 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.ConfigureTestServices(services =>
         {
             services.AddSingleton<IChatClient>(Ai);
+            services.AddSingleton<IMailer>(Mail);
             services.AddSingleton<TimeProvider>(Time);
         });
     }

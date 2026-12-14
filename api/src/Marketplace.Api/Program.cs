@@ -16,6 +16,7 @@ using Marketplace.Api.Features.Uploads;
 using Marketplace.Api.Infrastructure.Auth;
 using Marketplace.Api.Infrastructure.Cli;
 using Marketplace.Api.Infrastructure.Database;
+using Marketplace.Api.Infrastructure.Email;
 using Marketplace.Api.Infrastructure.Errors;
 using Marketplace.Api.Infrastructure.Localization;
 using Marketplace.Api.Infrastructure.Seeding;
@@ -70,7 +71,13 @@ connection.Options = $"{connection.Options} -c pg_trgm.word_similarity_threshold
 // Pooled: contexts are reset and reused instead of created for every request.
 builder.Services.AddDbContextPool<AppDbContext>(options => options.UseNpgsql(connection.ConnectionString));
 builder.Services.AddMemoryCache();
-builder.Services.AddSingleton<UnknownLoginFailures>();
+builder.Services.AddSingleton<LoginFailures>();
+
+// ---------- Email (password reset) ----------
+builder.Services.Configure<EmailOptions>(builder.Configuration.GetSection("Email"));
+builder.Services.AddSingleton<IMailer, SmtpMailer>();
+builder.Services.AddSingleton<EmailOutbox>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<EmailOutbox>());
 builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>();
 
 // The keys that sign login cookies, tokens and challenges are stored in Postgres, so sessions survive
@@ -131,12 +138,14 @@ builder.Services
         o.User.AllowedUserNameCharacters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-";
         o.Password.RequiredLength = 8;
         // No lockout: after a few wrong passwords the login asks for a proof-of-work challenge instead
-        // (see AuthEndpoints.LoginAsync). Identity still counts the failures in AccessFailedCount.
+        // (see AuthEndpoints.LoginAsync and LoginFailures).
         o.Lockout.AllowedForNewUsers = false;
     })
     .AddRoles<IdentityRole>()
     .AddSignInManager<AppSignInManager>()
     .AddEntityFrameworkStores<AppDbContext>();
+// Password reset links work for an hour (Identity's default is a day).
+builder.Services.Configure<DataProtectionTokenProviderOptions>(o => o.TokenLifespan = TimeSpan.FromHours(1));
 
 builder.Services.ConfigureApplicationCookie(o =>
 {
@@ -287,6 +296,7 @@ if (app.Environment.IsDevelopment())
 
 app.MapHealthChecks("/health");
 app.MapAuthEndpoints();
+app.MapPasswordResetEndpoints();
 app.MapCategoryEndpoints();
 app.MapAdEndpoints();
 app.MapUploadEndpoints();
