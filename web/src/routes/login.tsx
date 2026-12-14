@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { ApiError, errorMessage } from '@/api/fetcher';
 import { useLogin } from '@/api/generated/endpoints/auth/auth';
 import type { ProofOfWork } from '@/api/generated/model';
-import { Button, Card, ErrorBox, Field, Input } from '@/components/ui';
+import { Button, Card, ErrorBox, Field, Input, Notice } from '@/components/ui';
 import { useSignedIn } from '@/lib/auth';
 import { solveChallenge } from '@/lib/challenge';
 import { requireGuest, safeRedirect } from '@/lib/guards';
@@ -12,8 +12,10 @@ import { limits } from '@/lib/limits';
 import { usePageTitle } from '@/lib/title';
 
 export const Route = createFileRoute('/login')({
-  validateSearch: (s: Record<string, unknown>) => ({
+  validateSearch: (s: Record<string, unknown>): { redirect?: string; changed?: true } => ({
     redirect: typeof s.redirect === 'string' ? s.redirect : undefined,
+    // Set after a password reset: says why the user has to sign in again.
+    changed: s.changed === true || s.changed === 'true' ? true : undefined,
   }),
   beforeLoad: ({ context, search }) => requireGuest(context.queryClient, search.redirect),
   component: Login,
@@ -22,7 +24,7 @@ export const Route = createFileRoute('/login')({
 function Login() {
   const { t } = useTranslation();
   usePageTitle(t('header.signIn'));
-  const { redirect } = Route.useSearch();
+  const { redirect, changed } = Route.useSearch();
   const navigate = useNavigate();
   const signedIn = useSignedIn();
   const login = useLogin();
@@ -66,6 +68,7 @@ function Login() {
           <h1 className="text-2xl font-semibold">{t('login.title')}</h1>
           <p className="mt-1 text-sm text-muted">{t('login.subtitle')}</p>
         </div>
+        {changed && <Notice>{t('login.passwordChanged')}</Notice>}
         <form onSubmit={submit} className="space-y-4">
           <Field label={t('login.login')}>
             <Input
@@ -87,15 +90,20 @@ function Login() {
               required
             />
           </Field>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={form.rememberMe}
-              onChange={(e) => setForm({ ...form, rememberMe: e.target.checked })}
-              className="accent-brand-600"
-            />
-            {t('login.remember')}
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+            <label className="flex items-center gap-2 py-1 text-sm">
+              <input
+                type="checkbox"
+                checked={form.rememberMe}
+                onChange={(e) => setForm({ ...form, rememberMe: e.target.checked })}
+                className="accent-brand-600"
+              />
+              {t('login.remember')}
+            </label>
+            <Link to="/forgot-password" className="py-1 text-sm text-accent hover:underline">
+              {t('login.forgot')}
+            </Link>
+          </div>
           {error && <ErrorBox>{error}</ErrorBox>}
           <Button type="submit" loading={busy} className="w-full">
             {t('login.submit')}

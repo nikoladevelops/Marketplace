@@ -201,6 +201,27 @@ export const en = {
     newHere: 'New here?',
     createAccount: 'Create an account',
     suspended: 'This account has been suspended.',
+    forgot: 'Forgot your password?',
+    passwordChanged: 'Your password was changed. Sign in with the new one.',
+  },
+  forgot: {
+    title: 'Forgot your password?',
+    subtitle:
+      'Enter the email of your account and we will send you a link to choose a new password.',
+    email: 'Email',
+    submit: 'Send the link',
+    sent: 'If an account uses {{email}}, a link is on its way. It works for one hour. Check your spam folder too.',
+    back: 'Back to sign in',
+  },
+  reset: {
+    title: 'Choose a new password',
+    subtitle: 'For the account with the email {{email}}.',
+    newPassword: 'New password',
+    repeat: 'Repeat the new password',
+    submit: 'Save the new password',
+    brokenLink:
+      'This link is incomplete. Open the link from the email again, or ask for a new one.',
+    askAgain: 'Ask for a new link',
   },
   register: {
     title: 'Create your account',
