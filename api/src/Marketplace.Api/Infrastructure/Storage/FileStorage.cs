@@ -9,6 +9,24 @@ public interface IFileStorage
     string GetUrl(string key);
 }
 
+public static class FileStorageExtensions
+{
+    // Runs the database work that records a just-saved file. If it fails, the file is deleted,
+    // so no file stays on disk that nothing points to.
+    public static async Task DeleteIfFailsAsync(this IFileStorage storage, string key, Func<Task> save)
+    {
+        try
+        {
+            await save();
+        }
+        catch
+        {
+            await storage.DeleteAsync(key, CancellationToken.None);
+            throw;
+        }
+    }
+}
+
 public sealed class StorageOptions
 {
     // Relative paths are resolved against the API's content root.

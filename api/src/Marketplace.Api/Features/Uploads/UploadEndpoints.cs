@@ -33,18 +33,21 @@ public static class UploadEndpoints
     {
         string userId = http.User.GetUserId();
 
-        int pending = await db.AdImages.CountAsync(i => i.OwnerId == userId && i.AdId == null, ct);
-
-        if (pending >= MaxPendingUploadsPerUser)
-        {
-            return Problems.Conflict("too_many_pending_uploads", "Too many unused uploads. Finish or cancel the ad you are creating first.");
-        }
-
+        // The slow part (decoding and re-encoding) runs before the lock.
         var (jpeg, error) = await ImageProcessor.ReadAsync(file, ImageProcessor.AdPhotoSide, ct);
 
         if (jpeg is null)
         {
             return Problems.Validation("file", error!);
+        }
+
+        // Without the lock, parallel uploads could all pass the count check.
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.LockUserAsync(userId, ct);
+
+        if (await db.AdImages.CountAsync(i => i.OwnerId == userId && i.AdId == null, ct) >= MaxPendingUploadsPerUser)
+        {
+            return Problems.Conflict("too_many_pending_uploads", "Too many unused uploads. Finish or cancel the ad you are creating first.");
         }
 
         string key = await storage.SaveAsync(new MemoryStream(jpeg), "ads", ImageProcessor.Extension, ct);
@@ -58,7 +61,12 @@ public static class UploadEndpoints
         };
 
         db.AdImages.Add(entity);
-        await db.SaveChangesAsync(ct);
+
+        await storage.DeleteIfFailsAsync(key, async () =>
+        {
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        });
 
         return TypedResults.Created(storage.GetUrl(key), new UploadedImageResponse(entity.Id, storage.GetUrl(key)));
     }

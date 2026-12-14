@@ -1,4 +1,8 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
 using Marketplace.Api.Domain;
+using Marketplace.Api.Infrastructure.Database;
 using Marketplace.Api.Infrastructure.Seeding;
 using Marketplace.Api.Infrastructure.Storage;
 using Marketplace.Api.IntegrationTests.Infrastructure;
@@ -54,6 +58,58 @@ public class SeedingTests(OfflineSeedFactory api) : IClassFixture<OfflineSeedFac
 
             (await db.Users.CountAsync(u => u.UserName!.StartsWith("demo_"))).ShouldBe(8);
         });
+    }
+
+    // Fuzz of the test data itself: the seeder writes straight to the database, past the API's rules.
+    // So every seeded ad goes back through the API: its owner signs in and saves it unchanged, which
+    // runs all the checks a real user's ad passes (text rules, price, coordinates, photo ownership...).
+    [Fact]
+    public async Task Every_seeded_ad_passes_the_same_rules_as_an_ad_made_through_the_api()
+    {
+        using var scope = api.Services.CreateScope();
+        DevSeeder seeder = api.Service<DevSeeder>(scope);
+        int created = await seeder.SeedDemoAdsAsync(60, null, CancellationToken.None);
+        created.ShouldBe(60);
+
+        var ads = await api.Service<AppDbContext>(scope).Ads.AsNoTracking()
+            .Select(a => new { a.Id, Owner = a.Owner!.UserName! }).ToListAsync();
+        var clients = new Dictionary<string, HttpClient>();
+
+        foreach (var ad in ads.Where(a => a.Owner.StartsWith("demo_")))
+        {
+            if (!clients.TryGetValue(ad.Owner, out HttpClient? client))
+            {
+                client = api.CreateClient();
+                var login = await client.PostAsJsonAsync("/api/auth/login?useCookies=true", new { login = ad.Owner, password = seeder.Password });
+                login.StatusCode.ShouldBe(HttpStatusCode.OK, $"{ad.Owner} could not sign in");
+                clients[ad.Owner] = client;
+            }
+
+            JsonElement seen = await client.GetFromJsonAsync<JsonElement>($"/api/ads/{ad.Id}");
+            var same = new
+            {
+                title = seen.GetProperty("title").GetString(),
+                description = seen.GetProperty("description").GetString(),
+                price = seen.GetProperty("price").GetDecimal(),
+                location = seen.GetProperty("location").GetString(),
+                latitude = seen.GetProperty("latitude").GetDouble(),
+                longitude = seen.GetProperty("longitude").GetDouble(),
+                categoryId = seen.GetProperty("categoryId").GetInt32(),
+                imageIds = seen.GetProperty("images").EnumerateArray().Select(i => i.GetProperty("id").GetGuid()).ToArray(),
+            };
+
+            var saved = await client.PutAsJsonAsync($"/api/ads/{ad.Id}", same);
+
+            saved.StatusCode.ShouldBe(HttpStatusCode.OK, $"seeded ad \"{same.title}\": {await saved.Content.ReadAsStringAsync()}");
+            (await saved.ReadAsync<AdDto>()).Description.ShouldBe(same.description, "the API would have stored it differently");
+        }
+
+        // And the seeded data is findable: every category it used lists its ads.
+        HttpClient visitor = api.CreateClient();
+        foreach (int category in DevSeeder.Catalog.Select(c => c.Category))
+        {
+            (await visitor.GetAsync($"/api/ads?categoryId={category}")).StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
     }
 
     [Fact]

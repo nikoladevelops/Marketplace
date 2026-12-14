@@ -6,6 +6,15 @@ namespace Marketplace.Api.Domain;
 // PasswordHash, SecurityStamp and lockout fields; we add profile and moderation fields.
 public sealed class AppUser : IdentityUser
 {
+    // Letters and digits; '_', '-' and '.' only between them ("ivan.petrov", not "..." or "-ivan-").
+    // Names appear in URLs, so the API and the command line both check them.
+    public const string UserNamePattern = "^[a-zA-Z0-9]+([_.-][a-zA-Z0-9]+)*$";
+    public const int UserNameMin = 3, UserNameMax = 15;
+    public const int DescriptionMax = 250, BanReasonMax = 500;
+
+    public static bool IsValidUserName(string name) =>
+        name.Length is >= UserNameMin and <= UserNameMax && System.Text.RegularExpressions.Regex.IsMatch(name, UserNamePattern);
+
     public string? Description { get; set; }
 
     // Storage key of the profile picture (see IFileStorage), not a URL.

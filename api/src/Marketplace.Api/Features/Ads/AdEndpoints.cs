@@ -23,8 +23,10 @@ public static class AdEndpoints
         group.MapGet("/{id:int}", GetAsync).WithName("GetAd");
         group.MapPost("/", CreateAsync).WithName("CreateAd").Produces<AdDetails>(201).ProducesValidationProblem().ProducesProblem(409).ProducesProblem(429)
             .RequireAuthorization().RequireRateLimiting(RateLimits.AdCreation);
-        group.MapPut("/{id:int}", UpdateAsync).WithName("UpdateAd").Produces<AdDetails>().ProducesValidationProblem().ProducesProblem(403).ProducesProblem(404).RequireAuthorization();
-        group.MapDelete("/{id:int}", DeleteAsync).WithName("DeleteAd").Produces(204).ProducesProblem(403).ProducesProblem(404).RequireAuthorization();
+        group.MapPut("/{id:int}", UpdateAsync).WithName("UpdateAd").Produces<AdDetails>().ProducesValidationProblem().ProducesProblem(403).ProducesProblem(404)
+            .RequireAuthorization().RequireRateLimiting(RateLimits.Edits);
+        group.MapDelete("/{id:int}", DeleteAsync).WithName("DeleteAd").Produces(204).ProducesProblem(403).ProducesProblem(404).ProducesProblem(409)
+            .RequireAuthorization().RequireRateLimiting(RateLimits.Edits);
     }
 
     private static async Task<Ok<PagedResult<AdSummary>>> SearchAsync(
@@ -35,8 +37,8 @@ public static class AdEndpoints
         IQueryable<Ad> ads = db.Ads.AsNoTracking().PubliclyVisible();
         // Cleaned like everything users type (a NUL character would make PostgreSQL reject the query),
         // and cut to a sensible length: comparing a 20 000 character text against every title is slow.
-        string? term = Shorten(TextRules.CleanLine(query.Q), MaxSearchLength) is { Length: > 0 } cleaned ? cleaned : null;
-        string location = Shorten(TextRules.CleanLine(query.Location), Ad.LocationMax);
+        string? term = TextRules.Cut(TextRules.CleanLine(query.Q), MaxSearchLength) is { Length: > 0 } cleaned ? cleaned : null;
+        string location = TextRules.Cut(TextRules.CleanLine(query.Location), Ad.LocationMax);
 
         if (term is not null)
         {
@@ -115,6 +117,7 @@ public static class AdEndpoints
     {
         string? viewerId = http.User.FindUserId();
         bool viewerIsAdmin = http.User.IsAdmin();
+        var admins = db.UserIdsInRole(Roles.Admin);
 
         var ad = await db.Ads.AsNoTracking()
             .VisibleTo(viewerId, viewerIsAdmin)
@@ -125,6 +128,7 @@ public static class AdEndpoints
                 CategoryName = a.Category.Name,
                 Images = a.Images.OrderBy(i => i.SortOrder).Select(i => new { i.Id, i.StorageKey }).ToList(),
                 Owner = new { a.Owner.UserName, a.Owner.AvatarKey, a.Owner.PhoneNumber, a.Owner.ShowPhone, a.Owner.Email, a.Owner.ShowEmail, a.Owner.CreatedAtUtc },
+                OwnerIsAdmin = admins.Contains(a.OwnerId),
             })
             .FirstOrDefaultAsync(ct);
 
@@ -148,7 +152,7 @@ public static class AdEndpoints
             ad.Ad.CategoryId, ad.CategoryName, ad.Ad.CreatedAtUtc, ad.Ad.UpdatedAtUtc,
             ad.Images.Select(i => new AdImageResponse(i.Id, storage.GetUrl(i.StorageKey))).ToList(),
             owner,
-            CanEdit: isOwner || viewerIsAdmin));
+            CanEdit: isOwner || (viewerIsAdmin && !ad.OwnerIsAdmin)));
     }
 
     private static async Task<IResult> CreateAsync(
@@ -213,10 +217,18 @@ public static class AdEndpoints
             return Problems.NotFound("This ad does not exist.");
         }
 
-        // Ownership check: only the owner or an admin may change an ad.
-        if (ad.OwnerId != http.User.GetUserId() && !http.User.IsAdmin())
+        if (!await MayChangeAsync(ad.OwnerId, http, db, ct))
         {
             return Problems.Forbidden("not_owner", "You can only edit your own ads.");
+        }
+
+        // Edits, deletes and uploads of one owner take turns (see DeleteAsync): two tabs changing the
+        // photos at once could otherwise deadlock, or lose a picture's file while its row stays.
+        await db.LockUserAsync(ad.OwnerId, ct);
+
+        if (!await db.Ads.AnyAsync(a => a.Id == id, ct))
+        {
+            return Problems.NotFound("This ad does not exist."); // deleted while we waited
         }
 
         Apply(ad, input);
@@ -246,39 +258,55 @@ public static class AdEndpoints
 
     private static async Task<IResult> DeleteAsync(int id, HttpContext http, AppDbContext db, IFileStorage storage, CancellationToken ct)
     {
-        string userId = http.User.GetUserId();
-        Ad? ad = await db.Ads.Include(a => a.Images).FirstOrDefaultAsync(a => a.Id == id, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var ad = await db.Ads.Where(a => a.Id == id).Select(a => new { a.OwnerId }).FirstOrDefaultAsync(ct);
 
         if (ad is null)
         {
             return Problems.NotFound("This ad does not exist.");
         }
 
-        if (ad.OwnerId != userId && !http.User.IsAdmin())
+        if (!await MayChangeAsync(ad.OwnerId, http, db, ct))
         {
             return Problems.Forbidden("not_owner", "You can only delete your own ads.");
         }
 
-        var keys = ad.Images.Select(i => i.StorageKey).ToList();
+        // Deleting an ad deletes its chats and the reports about them (ON DELETE CASCADE). A seller who is
+        // reported for a chat about this ad must not be able to wipe the evidence before a moderator saw it.
+        if (ad.OwnerId == http.User.GetUserId()
+            && await db.ChatReports.AnyAsync(r => r.AdId == id && r.ReportedUserId == ad.OwnerId && r.Status == ReportStatus.Pending, ct))
+        {
+            return Problems.Conflict("under_review", "A chat about this ad was reported and is waiting for a moderator. You can delete the ad once it was reviewed.");
+        }
 
-        // Images, chat messages and reports about the ad are removed by ON DELETE CASCADE.
-        db.Ads.Remove(ad);
-        await db.SaveChangesAsync(ct);
+        // The same lock as edits and uploads: the photo list read here is the one that gets deleted.
+        await db.LockUserAsync(ad.OwnerId, ct);
+        var keys = await db.AdImages.Where(i => i.AdId == id).Select(i => i.StorageKey).ToListAsync(ct);
+
+        // Images, chat messages, reports and saved entries go with the ad (ON DELETE CASCADE).
+        if (await db.Ads.Where(a => a.Id == id).ExecuteDeleteAsync(ct) == 0)
+        {
+            return Problems.NotFound("This ad does not exist."); // a parallel request was first
+        }
+
+        await transaction.CommitAsync(ct);
 
         // Files are deleted after the database commit: a failed commit must not lose pictures.
         foreach (string key in keys)
         {
-            await storage.DeleteAsync(key, ct);
+            await storage.DeleteAsync(key, CancellationToken.None);
         }
 
         return TypedResults.NoContent();
     }
 
-    private const int MaxSearchLength = 100;
+    public const int MaxSearchLength = 100;
 
-    // Never cuts an emoji (two UTF-16 characters) in half.
-    private static string Shorten(string text, int maxLength) =>
-        text.Length <= maxLength ? text : text[..(char.IsHighSurrogate(text[maxLength - 1]) ? maxLength - 1 : maxLength)];
+    // The owner, or an admin for other people's ads. Admins are protected from each other like everywhere
+    // else (see AdminEndpoints): one admin cannot rewrite or delete another admin's ads.
+    private static async Task<bool> MayChangeAsync(string ownerId, HttpContext http, AppDbContext db, CancellationToken ct) =>
+        ownerId == http.User.GetUserId()
+        || (http.User.IsAdmin() && !await db.UserIdsInRole(Roles.Admin).ContainsAsync(ownerId, ct));
 
     private static void Apply(Ad ad, AdWriteRequest r)
     {
@@ -311,9 +339,13 @@ public static class AdEndpoints
             errors["location"] = [$"The location needs at least {Ad.LocationMin} visible characters."];
         }
 
-        foreach (var (field, text) in new[] { ("title", r.Title), ("description", r.Description), ("location", r.Location) })
+        foreach (var (field, text, max) in new[] { ("title", r.Title, Ad.TitleMax), ("description", r.Description, Ad.DescriptionMax), ("location", r.Location, Ad.LocationMax) })
         {
-            if (TextRules.ContainsLink(text))
+            if (text.Length > max)
+            {
+                errors[field] = [TextRules.TooLong(max)];
+            }
+            else if (TextRules.ContainsLink(text))
             {
                 errors[field] = ["Links are not allowed in ads. Buyers can contact you through the chat."];
             }

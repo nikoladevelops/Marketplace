@@ -1,4 +1,6 @@
 using Marketplace.Api.Domain;
+using Marketplace.Api.Features.Common;
+using Marketplace.Api.Infrastructure.Auth;
 using Marketplace.Api.Infrastructure.Database;
 using Marketplace.Api.Infrastructure.Seeding;
 using Marketplace.Api.Infrastructure.Storage;
@@ -30,13 +32,18 @@ public static class Commands
           dotnet run -- user:give-role --user x --role Premium
           dotnet run -- user:remove-role --user x --role Premium
                                                          --user accepts a user name or email.
+          dotnet run -- user:set-password --user x --password ...
+                                                         Set a new password (there is no email reset) and
+                                                         sign the user out everywhere.
+          dotnet run -- user:delete --user x --force     Delete an account with its ads, photos and messages.
+                                                         The only way to delete an admin.
           dotnet run -- user:list [--search mar] [--take 20]
           dotnet run -- db:reset --force                 DEVELOPMENT ONLY: delete the database and uploaded
                                                          files, recreate the schema and the dev users.
         """;
 
     private static readonly string[] Names =
-        ["help", "--help", "setup", "seed:demo", "seed-demo", "user:create", "user:give-role", "user:remove-role", "user:list", "db:reset"];
+        ["help", "--help", "setup", "seed:demo", "seed-demo", "user:create", "user:give-role", "user:remove-role", "user:set-password", "user:delete", "user:list", "db:reset"];
 
     // True when the first argument is a command (the API then must not start).
     public static bool IsCommand(string[] args) => args.Length > 0 && Names.Contains(args[0], StringComparer.OrdinalIgnoreCase);
@@ -70,6 +77,8 @@ public static class Commands
                 "user:create" => await CreateUserAsync(app, services, args),
                 "user:give-role" => await ChangeRoleAsync(services, args, add: true),
                 "user:remove-role" => await ChangeRoleAsync(services, args, add: false),
+                "user:set-password" => await SetPasswordAsync(services, args),
+                "user:delete" => await DeleteUserAsync(services, args),
                 "user:list" => await ListUsersAsync(services, args),
                 _ => Fail($"Unknown command '{command}'. Run: dotnet run -- help"),
             };
@@ -143,6 +152,17 @@ public static class Commands
             password = services.GetRequiredService<DevSeeder>().Password;
         }
 
+        // The same rules as registering on the site (reserved words like "admin" are allowed here).
+        if (!AppUser.IsValidUserName(userName))
+        {
+            return Fail($"'{userName}' is not a valid user name: {AppUser.UserNameMin} to {AppUser.UserNameMax} letters or digits, with _ - . only between them.");
+        }
+
+        if (!TextRules.IsEmail(email))
+        {
+            return Fail($"'{email}' is not a valid email address.");
+        }
+
         string[] extraRoles = ParseRoles(Option(args, "role"));
         var users = services.GetRequiredService<UserManager<AppUser>>();
         var user = new AppUser { UserName = userName, Email = email, EmailConfirmed = true };
@@ -169,7 +189,11 @@ public static class Commands
             return Fail($"--user and --role are required. Example: dotnet run -- user:{(add ? "give" : "remove")}-role --user anna --role Premium");
         }
 
-        string role = ParseRoles(roleText).Single();
+        if (ParseRoles(roleText) is not [string role])
+        {
+            return Fail("Give one role at a time, for example --role Premium.");
+        }
+
         var users = services.GetRequiredService<UserManager<AppUser>>();
         AppUser user = await FindUserAsync(users, who);
 
@@ -186,6 +210,68 @@ public static class Commands
         return 0;
     }
 
+    // For someone who forgot their password: the site sends no email, so an operator sets a new one
+    // and tells them. The usual password rules apply, and every session of the user ends.
+    private static async Task<int> SetPasswordAsync(IServiceProvider services, string[] args)
+    {
+        string? who = Option(args, "user");
+        string? password = Option(args, "password");
+
+        if (who is null || password is null)
+        {
+            return Fail("--user and --password are required. Example: dotnet run -- user:set-password --user anna --password 'N3w-password!'");
+        }
+
+        var users = services.GetRequiredService<UserManager<AppUser>>();
+        AppUser user = await FindUserAsync(users, who);
+
+        foreach (var validator in users.PasswordValidators)
+        {
+            if (await validator.ValidateAsync(users, user, password) is { Succeeded: false } invalid)
+            {
+                return Fail(string.Join(Environment.NewLine, invalid.Errors.Select(e => e.Description)));
+            }
+        }
+
+        string token = await users.GeneratePasswordResetTokenAsync(user);
+        IdentityResult result = await users.ResetPasswordAsync(user, token, password);
+
+        if (!result.Succeeded)
+        {
+            return Fail(string.Join(Environment.NewLine, result.Errors.Select(e => e.Description)));
+        }
+
+        // ResetPasswordAsync already gave the user a new security stamp: every session has ended.
+        await users.ResetAccessFailedCountAsync(user);
+        Console.WriteLine($"New password set for {user.UserName}. They were signed out everywhere.");
+        return 0;
+    }
+
+    private static async Task<int> DeleteUserAsync(IServiceProvider services, string[] args)
+    {
+        string? who = Option(args, "user");
+
+        if (who is null)
+        {
+            return Fail("--user is required. Example: dotnet run -- user:delete --user anna --force");
+        }
+
+        AppUser user = await FindUserAsync(services.GetRequiredService<UserManager<AppUser>>(), who);
+
+        if (!args.Contains("--force"))
+        {
+            return Fail($"This deletes {user.UserName} with all their ads, photos and messages. Confirm with --force.");
+        }
+
+        if (await services.GetRequiredService<AccountDeletion>().DeleteAsync(user, CancellationToken.None) is { } error)
+        {
+            return Fail(error);
+        }
+
+        Console.WriteLine($"Deleted {user.UserName}.");
+        return 0;
+    }
+
     private static async Task<int> ListUsersAsync(IServiceProvider services, string[] args)
     {
         var db = services.GetRequiredService<AppDbContext>();
@@ -196,8 +282,9 @@ public static class Commands
 
         if (!string.IsNullOrWhiteSpace(search))
         {
-            string pattern = $"%{search.Trim()}%";
-            query = query.Where(u => EF.Functions.ILike(u.UserName!, pattern) || EF.Functions.ILike(u.Email!, pattern));
+            // Escaped like the admin panel's search: "a_b" finds that name, not "axb" too.
+            string pattern = Features.Ads.AdQueries.LikeContains(search.Trim());
+            query = query.Where(u => EF.Functions.ILike(u.UserName!, pattern, @"\") || EF.Functions.ILike(u.Email!, pattern, @"\"));
         }
 
         var rows = await query

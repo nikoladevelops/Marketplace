@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 
 namespace Marketplace.Api.Features.Auth;
@@ -24,14 +25,14 @@ public sealed class ChallengeOptions
 //      thousands of accounts or millions of password guesses it adds up.
 // The secret number travels inside the token, encrypted and signed with ASP.NET Data Protection,
 // so the server stores nothing until a challenge is used. Each challenge works once and for 10 minutes.
-public sealed class Challenges(IDataProtectionProvider protection, TimeProvider time, IOptions<ChallengeOptions> options)
+public sealed class Challenges(IDataProtectionProvider protection, TimeProvider time, IOptions<ChallengeOptions> options, IMemoryCache cache)
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
 
     private readonly IDataProtector _protector = protection.CreateProtector("Marketplace.Challenge");
 
-    // Tokens already used, with their expiry. In memory: right for one API instance.
-    private readonly Dictionary<string, DateTimeOffset> _used = [];
+    // Tokens already used are remembered until they expire anyway (in memory: right for one API instance).
+    // The lock makes "is it used? then mark it" one step, so two parallel requests cannot both use a token.
     private readonly Lock _lock = new();
 
     public ChallengeResponse Create()
@@ -62,14 +63,17 @@ public sealed class Challenges(IDataProtectionProvider protection, TimeProvider 
             return false;
         }
 
+        string key = $"challenge-used:{proof.Token}";
+
         lock (_lock)
         {
-            foreach (string expired in _used.Where(u => u.Value < now).Select(u => u.Key).ToList())
+            if (cache.TryGetValue(key, out _))
             {
-                _used.Remove(expired);
+                return false;
             }
 
-            return _used.TryAdd(proof.Token, expires);
+            cache.Set(key, true, expires);
+            return true;
         }
     }
 

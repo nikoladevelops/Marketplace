@@ -35,6 +35,8 @@ public static partial class Translations
         ["This ad does not exist or was removed."] = "Тази обява не съществува или е премахната.",
         ["You can only edit your own ads."] = "Можете да редактирате само своите обяви.",
         ["You can only delete your own ads."] = "Можете да изтривате само своите обяви.",
+        ["A chat about this ad was reported and is waiting for a moderator. You can delete the ad once it was reviewed."] =
+            "Чат за тази обява е докладван и чака модератор. Ще можете да изтриете обявата, след като бъде прегледан.",
         ["You can have at most {0} ads. Delete one or upgrade to Premium."] = "Можете да имате най-много {0} обяви. Изтрийте някоя или преминете към Премиум.",
         ["The title needs at least {0} visible characters."] = "Заглавието трябва да има поне {0} видими знака.",
         ["The description needs at least {0} visible characters."] = "Описанието трябва да има поне {0} видими знака.",
@@ -70,6 +72,8 @@ public static partial class Translations
         ["Add a phone number to show it."] = "Добавете телефонен номер, за да го покажете.",
         ["Use 8 to 15 digits, without spaces or symbols."] = "Използвайте от 8 до 15 цифри, без интервали и символи.",
         ["Links are not allowed in profiles."] = "В профила не се допускат връзки.",
+        ["Someone reported a chat with you and a moderator has not reviewed it yet. You can delete the account after that."] =
+            "Някой е докладвал чат с вас и модератор още не го е прегледал. Ще можете да изтриете профила след това.",
         ["Add a valid phone number to your profile first."] = "Първо добавете валиден телефонен номер в профила си.",
 
         // ---- chat
@@ -95,6 +99,9 @@ public static partial class Translations
         // ---- admin
         ["No such report."] = "Няма такъв сигнал.",
         ["This report was already resolved."] = "Този сигнал вече е разгледан.",
+        ["{0} is already banned."] = "{0} вече е спрян.",
+        ["{0} is not banned."] = "{0} не е спрян.",
+        ["Unknown role. Use one of: {0}."] = "Непозната роля. Използвайте една от: {0}.",
 
         // ---- built-in validation and account messages (ASP.NET Core, Identity)
         ["One or more validation errors occurred."] = "Някои полета са попълнени неправилно.",
@@ -114,6 +121,31 @@ public static partial class Translations
         ["Passwords must have at least one uppercase ('A'-'Z')."] = "Паролата трябва да съдържа поне една главна латинска буква.",
         ["Incorrect password."] = "Грешна парола.",
         ["The new password must be different from the current one."] = "Новата парола трябва да е различна от текущата.",
+        ["The password is wrong."] = "Паролата е грешна.",
+        ["The request could not be read. Check the values and try again."] = "Заявката не може да бъде прочетена. Проверете стойностите и опитайте отново.",
+        ["You can save up to {0} ads. Remove some first."] = "Можете да запазите до {0} обяви. Първо премахнете някои.",
+        ["This text is too long: at most {0} characters."] = "Текстът е твърде дълъг: най-много {0} знака.",
+        ["Unsuspend this account before making it an admin."] = "Първо възстановете този профил, после го направете администратор.",
+        ["Too many requests. Please wait a moment and try again."] = "Твърде много заявки. Изчакайте малко и опитайте отново.",
+
+        // ---- standard titles of error responses that have no detail of their own
+        ["Bad Request"] = "Невалидна заявка",
+        ["Unauthorized"] = "Не сте влезли в профила си",
+        ["Forbidden"] = "Нямате достъп",
+        ["Not Found"] = "Не е намерено",
+        ["Method Not Allowed"] = "Действието не е позволено",
+        ["Conflict"] = "Конфликт",
+        ["Content Too Large"] = "Файлът или заявката са твърде големи",
+        ["Unsupported Media Type"] = "Неподдържан формат на заявката",
+        ["Unprocessable Entity"] = "Заявката не може да бъде обработена",
+        ["Precondition Required"] = "Нужна е проверка за сигурност",
+        ["Too Many Requests"] = "Твърде много заявки",
+        ["An error occurred while processing your request."] = "Възникна грешка при обработката на заявката.",
+        ["Internal Server Error"] = "Грешка в сървъра",
+        ["Service Unavailable"] = "Услугата не е достъпна",
+
+        ["An admin account cannot be deleted. Remove the admin role from the server command line first (dotnet run -- user:remove-role)."] =
+            "Администраторски профил не може да се изтрие. Първо премахнете ролята от командния ред на сървъра (dotnet run -- user:remove-role).",
     };
 
     // The property names ASP.NET Core puts into its validation messages.

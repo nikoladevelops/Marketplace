@@ -10,6 +10,8 @@ namespace Marketplace.Api.IntegrationTests;
 
 public sealed record MessageDto(long Id, int AdId, string SenderUserName, string ReceiverUserName, string Body, DateTime SentAtUtc, DateTime? ReadAtUtc);
 
+public sealed record UnreadDto(int Count);
+
 public sealed record ConversationDto(int AdId, string AdTitle, string PartnerUserName, string LastMessage, int UnreadCount);
 
 public sealed record ThreadDto(List<MessageDto> Messages, bool HasOlder, bool IsBlockedByMe, bool HasBlockedMe, bool CanSend, string? CannotSendReason, bool AlreadyReported, bool CanReport);
@@ -302,5 +304,4 @@ public sealed class ChatTests(ApiFactory factory) : IClassFixture<ApiFactory>
             })
             .Build();
 
-    private sealed record UnreadDto(int Count);
 }

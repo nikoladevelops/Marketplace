@@ -85,7 +85,7 @@ public sealed class DevSeeder(
     [
         (1,
          [
-             ("Vintage oak dining table", ["Drop-leaf dining table MET DP205015.jpg"]),
+             ("Half-moon mahogany side table", ["Drop-leaf dining table MET DP205015.jpg"]),
              ("Modern sofa with side table", ["Cansado sofa by Charlotte Perriand (CP-SOFA).jpg"]),
              ("Classic wooden armchair", ["Armchair, Eastern Massachusetts or coastal New Hampshire, c. 1740-1760, maple, rush - Dallas Museum of Art - DSC04750.jpg"]),
              ("Solid wood bookshelf", ["Part of a bookshelf containing books by ancient philosophers (1.1).jpg"]),
@@ -250,20 +250,38 @@ public sealed class DevSeeder(
                 CreatedAtUtc = DateTime.UtcNow.AddMinutes(-random.Next(0, 60 * 24 * 30)),
             };
 
-            // The item's photos from Wikimedia Commons; offline we draw plain coloured ones instead.
-            for (int p = 0; p < item.Photos.Length; p++)
+            // The item's photos from Wikimedia Commons. One that fails (a file renamed on Commons) is left
+            // out: a plain coloured picture next to real photos looks broken. Only an item without any
+            // photo (offline) gets drawn placeholders.
+            var photos = new List<byte[]>();
+
+            foreach (string photo in item.Photos)
             {
-                byte[] jpeg = await DownloadPhotoAsync(http, item.Photos[p], ct)
-                    ?? (await ImageProcessor.ProcessAsync(PlaceholderImage.Create(800, 600, Shade(category.Color, p)), ImageProcessor.AdPhotoSide, ct)).Jpeg!;
-                string key = await storage.SaveAsync(new MemoryStream(jpeg), "ads", ImageProcessor.Extension, ct);
-                ad.Images.Add(new AdImage { OwnerId = owner.Id, StorageKey = key, ContentType = ImageProcessor.ContentType, SizeBytes = jpeg.Length, SortOrder = p });
+                if (await DownloadPhotoAsync(http, photo, ct) is { } downloaded)
+                {
+                    photos.Add(downloaded);
+                }
+            }
+
+            if (photos.Count == 0)
+            {
+                for (int p = 0; p < item.Photos.Length; p++)
+                {
+                    photos.Add((await ImageProcessor.ProcessAsync(PlaceholderImage.Create(800, 600, Shade(category.Color, p)), ImageProcessor.AdPhotoSide, ct)).Jpeg!);
+                }
+            }
+
+            for (int p = 0; p < photos.Count; p++)
+            {
+                string key = await storage.SaveAsync(new MemoryStream(photos[p]), "ads", ImageProcessor.Extension, ct);
+                ad.Images.Add(new AdImage { OwnerId = owner.Id, StorageKey = key, ContentType = ImageProcessor.ContentType, SizeBytes = photos[p].Length, SortOrder = p });
             }
 
             db.Ads.Add(ad);
             await db.SaveChangesAsync(ct);
             adCounts[owner.Id] = adCounts.GetValueOrDefault(owner.Id) + 1;
             created++;
-            logger.LogInformation("Demo ad {N}/{Count}: {Title} by {Owner} ({Photos} photos)", n + 1, count, ad.Title, owner.UserName, item.Photos.Length);
+            logger.LogInformation("Demo ad {N}/{Count}: {Title} by {Owner} (photos: {Photos})", n + 1, count, ad.Title, owner.UserName, photos.Count);
         }
 
         return created;

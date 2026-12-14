@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading.RateLimiting;
@@ -16,6 +17,7 @@ public sealed class RateLimitOptions
     public int SearchesPerMinute { get; set; } = 60;
     public int ContactRevealsPerHour { get; set; } = 30;
     public int AdsPerHour { get; set; } = 10;
+    public int EditsPerMinute { get; set; } = 30;
 }
 
 // Named policies that endpoints opt into with .RequireRateLimiting(...).
@@ -31,6 +33,11 @@ public static class RateLimits
     public const string Searches = "searches";
     public const string ContactReveals = "contact-reveals";
     public const string AdCreation = "ad-creation";
+    // Changes to existing things (ad edits and deletes, the profile, the picture): each one takes locks
+    // and rewrites rows or files, so a script must not be able to send thousands a minute.
+    public const string Edits = "edits";
+
+    public const string TooManyRequestsMessage = "Too many requests. Please wait a moment and try again.";
 
     public static IServiceCollection AddAppRateLimiting(this IServiceCollection services, IConfiguration config)
     {
@@ -42,6 +49,29 @@ public static class RateLimits
         {
             limiter.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
 
+            // A problem with a code and a translatable message like every other error, and Retry-After,
+            // so clients know when to try again (the default answer was an empty 429).
+            limiter.OnRejected = async (context, ct) =>
+            {
+                HttpContext http = context.HttpContext;
+
+                if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out TimeSpan retryAfter))
+                {
+                    http.Response.Headers.RetryAfter = ((int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+                }
+
+                await http.RequestServices.GetRequiredService<IProblemDetailsService>().WriteAsync(new ProblemDetailsContext
+                {
+                    HttpContext = http,
+                    ProblemDetails =
+                    {
+                        Status = StatusCodes.Status429TooManyRequests,
+                        Detail = TooManyRequestsMessage,
+                        Extensions = { ["code"] = "rate_limited" },
+                    },
+                });
+            };
+
             limiter.AddPolicy(Auth, http => Limit(http, limits.AuthPerMinute, minute));
             limiter.AddPolicy(Registrations, http => Limit(http, limits.RegistrationsPerHour, hour));
             limiter.AddPolicy(Uploads, http => Limit(http, limits.UploadsPerMinute, minute));
@@ -51,6 +81,7 @@ public static class RateLimits
             limiter.AddPolicy(Searches, http => Limit(http, limits.SearchesPerMinute, minute));
             limiter.AddPolicy(ContactReveals, http => Limit(http, limits.ContactRevealsPerHour, hour));
             limiter.AddPolicy(AdCreation, http => Limit(http, limits.AdsPerHour, hour));
+            limiter.AddPolicy(Edits, http => Limit(http, limits.EditsPerMinute, minute));
         });
     }
 

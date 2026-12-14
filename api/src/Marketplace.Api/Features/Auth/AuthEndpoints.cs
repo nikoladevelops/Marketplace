@@ -15,8 +15,7 @@ using Microsoft.Extensions.Options;
 namespace Marketplace.Api.Features.Auth;
 
 public sealed record RegisterRequest(
-    // Letters and digits; '_', '-' and '.' only between them ("ivan.petrov", not "..." or "-ivan-").
-    [property: Required, StringLength(15, MinimumLength = 3), RegularExpression("^[a-zA-Z0-9]+([_.-][a-zA-Z0-9]+)*$", ErrorMessage = "Use letters and digits, with '_', '-' or '.' only between them.")] string UserName,
+    [property: Required, StringLength(AppUser.UserNameMax, MinimumLength = AppUser.UserNameMin), RegularExpression(AppUser.UserNamePattern, ErrorMessage = "Use letters and digits, with '_', '-' or '.' only between them.")] string UserName,
     [property: Required, StringLength(100)] string Email,
     [property: Required, StringLength(100, MinimumLength = 8)] string Password,
     ProofOfWork? Proof);
@@ -59,7 +58,7 @@ public static class AuthEndpoints
         group.MapPost("/login", LoginAsync).WithName("Login")
             .Produces<AccessTokenResponse>().ProducesProblem(401).ProducesProblem(403).ProducesProblem(428).ProducesProblem(429).RequireRateLimiting(RateLimits.Auth);
         group.MapPost("/refresh", RefreshAsync).WithName("RefreshToken").Produces<AccessTokenResponse>().Produces(401).RequireRateLimiting(RateLimits.Auth);
-        group.MapPost("/logout", LogoutAsync).WithName("Logout");
+        group.MapPost("/logout", LogoutAsync).WithName("Logout").WithMetadata(new SessionValidationMiddleware.Skip());
         group.MapPost("/logout-everywhere", LogoutEverywhereAsync).WithName("LogoutEverywhere").RequireAuthorization();
         group.MapGet("/me", GetMeAsync).WithName("GetCurrentUser").RequireAuthorization();
     }
@@ -102,25 +101,38 @@ public static class AuthEndpoints
         return TypedResults.Created("/api/auth/me", me);
     }
 
-    // Names that would pass for the site's staff in a chat: "admin_7", "Support", "the.moderator".
-    // Separators are ignored, so "ad-min" counts too. Existing accounts (the seeded "admin") are not affected.
+    // Names that would pass for the site's staff in a chat: "admin_7", "Support", "the.moderator", "sysadmin".
+    // Separators and digits are ignored, so "ad-min" counts too. Only a name that starts or ends with such a
+    // word is refused: "badminton" or "transporter" are ordinary names, though they contain "admin" and "support".
+    // Existing accounts (the seeded "admin") are not affected.
     private static readonly string[] ReservedWords = ["admin", "moderator", "support", "marketplace", "official"];
 
-    private static bool IsReservedUserName(string userName)
+    internal static bool IsReservedUserName(string userName)
     {
-        string letters = new string(userName.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
-        return ReservedWords.Any(letters.Contains);
+        string letters = new string(userName.Where(char.IsLetter).ToArray()).ToLowerInvariant();
+        return ReservedWords.Any(word => letters.StartsWith(word, StringComparison.Ordinal) || letters.EndsWith(word, StringComparison.Ordinal));
     }
 
     private static async Task<IResult> LoginAsync(
-        LoginRequest request, bool? useCookies, Challenges challenges, SignInManager<AppUser> signIn, UserManager<AppUser> users, AppDbContext db)
+        LoginRequest request, bool? useCookies, Challenges challenges, SignInManager<AppUser> signIn, UserManager<AppUser> users,
+        AppDbContext db, UnknownLoginFailures unknownLogins)
     {
         string login = TextRules.Clean(request.Login);
         AppUser? user = login.Contains('@') ? await users.FindByEmailAsync(login) : await users.FindByNameAsync(login);
 
-        // Same message for "no such user" and "wrong password", so nobody can probe which accounts exist.
+        // An unknown login gets the same answers as a real one, so nobody can probe which emails are
+        // registered: "wrong user name or password", the security check after a few attempts (counted
+        // in memory, as there is no account to count on), and a password hash that takes as long as a real check.
         if (user is null)
         {
+            if (unknownLogins.Count(login) >= FailedLoginsBeforeChallenge && !challenges.TryUse(request.Proof))
+            {
+                return ChallengeRequired();
+            }
+
+            users.PasswordHasher.HashPassword(new AppUser(), request.Password);
+            unknownLogins.Add(login);
+
             return InvalidLogin();
         }
 

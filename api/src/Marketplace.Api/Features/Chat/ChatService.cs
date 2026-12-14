@@ -40,6 +40,7 @@ public sealed class ChatService(
                 Ad = a,
                 ImageKey = a.Images.OrderBy(i => i.SortOrder).Select(i => i.StorageKey).FirstOrDefault(),
                 OwnerUserName = a.Owner.UserName!,
+                OwnerSuspended = a.Owner.Status == AccountStatus.Banned,
             })
             .FirstOrDefaultAsync(ct);
 
@@ -49,10 +50,11 @@ public sealed class ChatService(
         }
 
         string normalized = partnerUserName.ToUpperInvariant();
+        var admins = db.UserIdsInRole(Roles.Admin);
         var people = await db.Users.AsNoTracking()
             .Where(u => u.Id == meId || u.NormalizedUserName == normalized)
             .Select(u => new Participant(u.Id, u.UserName!, u.AvatarKey,
-                db.UserRoles.Any(ur => ur.UserId == u.Id && db.Roles.Any(r => r.Id == ur.RoleId && r.Name == Roles.Admin)),
+                admins.Contains(u.Id),
                 u.Status))
             .ToListAsync(ct);
 
@@ -74,7 +76,17 @@ public sealed class ChatService(
             return (null, ThreadError.NotAParticipant);
         }
 
-        return (new ThreadContext(ad.Ad, ad.ImageKey, ad.OwnerUserName, me, partner), ThreadError.None);
+        var thread = new ThreadContext(ad.Ad, ad.ImageKey, ad.OwnerUserName, me, partner);
+
+        // The ad of a suspended seller is hidden from everyone else. A chat that already exists stays
+        // readable (it is in both inboxes), but nobody can open a new one: that showed the hidden ad's
+        // title, price and photo to anyone who typed its number into the address.
+        if (ad.OwnerSuspended && ad.Ad.OwnerId != me.Id && !me.IsAdmin && !await ThreadExistsAsync(thread, ct))
+        {
+            return (null, ThreadError.AdNotFound);
+        }
+
+        return (thread, ThreadError.None);
     }
 
     public static IResult ToProblem(ThreadError error) => error switch
@@ -146,16 +158,25 @@ public sealed class ChatService(
 
         DateTime now = time.GetUtcNow().UtcDateTime;
 
-        if (!thread.Me.IsAdmin && !await ThreadExistsAsync(thread, ct)
-            && await CountConversationsStartedAsync(meId, since: now.AddDays(-1), ct) >= options.Value.NewConversationsPerDay)
+        // The lock makes parallel first messages wait for each other, so they cannot all pass the daily limit.
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+
+        if (!thread.Me.IsAdmin)
         {
-            return (null, Problems.TooManyRequests("too_many_new_conversations",
-                "You have started many new conversations today. Please try again tomorrow."));
+            await db.LockUserAsync(meId, ct);
+
+            if (!await ThreadExistsAsync(thread, ct)
+                && await CountConversationsStartedAsync(meId, since: now.AddDays(-1), ct) >= options.Value.NewConversationsPerDay)
+            {
+                return (null, Problems.TooManyRequests("too_many_new_conversations",
+                    "You have started many new conversations today. Please try again tomorrow."));
+            }
         }
 
         var message = new ChatMessage { AdId = adId, SenderId = meId, ReceiverId = thread.Partner.Id, Body = body, SentAtUtc = now };
         db.ChatMessages.Add(message);
         await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
 
         var response = new ChatMessageResponse(message.Id, adId, thread.Me.UserName, thread.Partner.UserName, body, message.SentAtUtc, null);
 
@@ -241,20 +262,23 @@ public sealed class ChatService(
         var partnerIds = rows.Select(r => r.PartnerId).Distinct().ToList();
         var partners = await db.Users.AsNoTracking()
             .Where(u => partnerIds.Contains(u.Id))
-            .Select(u => new { u.Id, u.UserName, u.AvatarKey })
+            .Select(u => new { u.Id, u.UserName, AvatarKey = u.Status == AccountStatus.Banned ? null : u.AvatarKey })
             .ToDictionaryAsync(u => u.Id, ct);
 
-        var items = rows.Select(r =>
-        {
-            var last = lastMessages[r.LastId];
-            var ad = ads[r.AdId];
-            var partner = partners[r.PartnerId];
+        // An ad or account deleted between these queries is skipped instead of failing the whole inbox.
+        var items = rows
+            .Where(r => lastMessages.ContainsKey(r.LastId) && ads.ContainsKey(r.AdId) && partners.ContainsKey(r.PartnerId))
+            .Select(r =>
+            {
+                var last = lastMessages[r.LastId];
+                var ad = ads[r.AdId];
+                var partner = partners[r.PartnerId];
 
-            return new ConversationResponse(
-                r.AdId, ad.Title, ad.ImageKey is null ? null : storage.GetUrl(ad.ImageKey),
-                partner.UserName!, partner.AvatarKey is null ? null : storage.GetUrl(partner.AvatarKey),
-                last.Body, last.SenderId == meId, last.SentAtUtc, r.Unread);
-        }).ToList();
+                return new ConversationResponse(
+                    r.AdId, ad.Title, Url(ad.ImageKey), partner.UserName!, Url(partner.AvatarKey),
+                    last.Body, last.SenderId == meId, last.SentAtUtc, r.Unread);
+            })
+            .ToList();
 
         return new PagedResult<ConversationResponse>(items, page, pageSize, total);
     }

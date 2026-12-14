@@ -35,7 +35,7 @@ public sealed record AdminUserQuery(
     [FromQuery(Name = "page")] int? Page,
     [FromQuery(Name = "pageSize")] int? PageSize);
 
-public sealed record BanRequest([property: StringLength(500)] string? Reason);
+public sealed record BanRequest([property: StringLength(AppUser.BanReasonMax)] string? Reason);
 
 public sealed record ReportResponse(
     int Id,
@@ -68,9 +68,9 @@ public static class AdminEndpoints
 
         admin.MapGet("/users", ListUsersAsync).WithName("AdminListUsers");
         admin.MapGet("/users/{userId}/ban-history", GetBanHistoryAsync).WithName("AdminGetBanHistory");
-        admin.MapPost("/users/{userId}/ban", BanAsync).WithName("AdminBanUser").Produces(204).ProducesProblem(403).ProducesProblem(409);
+        admin.MapPost("/users/{userId}/ban", BanAsync).WithName("AdminBanUser").Produces(204).ProducesValidationProblem().ProducesProblem(403).ProducesProblem(409);
         admin.MapPost("/users/{userId}/unban", UnbanAsync).WithName("AdminUnbanUser").Produces(204).ProducesProblem(403).ProducesProblem(409);
-        admin.MapPut("/users/{userId}/roles/{role}", AddRoleAsync).WithName("AdminAddRole").Produces(204).ProducesValidationProblem().ProducesProblem(403);
+        admin.MapPut("/users/{userId}/roles/{role}", AddRoleAsync).WithName("AdminAddRole").Produces(204).ProducesValidationProblem().ProducesProblem(403).ProducesProblem(409);
         admin.MapDelete("/users/{userId}/roles/{role}", RemoveRoleAsync).WithName("AdminRemoveRole").Produces(204).ProducesValidationProblem().ProducesProblem(403);
         admin.MapDelete("/users/{userId}", DeleteUserAsync).WithName("AdminDeleteUser").Produces(204).ProducesProblem(403);
 
@@ -84,16 +84,19 @@ public static class AdminEndpoints
         var (page, pageSize) = Paging.Normalize(query.Page, query.PageSize, 20, 100);
         IQueryable<AppUser> users = db.Users.AsNoTracking();
 
-        if (!string.IsNullOrWhiteSpace(query.Search))
+        string search = TextRules.Cut(TextRules.CleanLine(query.Search), Ads.AdEndpoints.MaxSearchLength);
+
+        if (search.Length > 0)
         {
-            string like = Ads.AdQueries.LikeContains(query.Search.Trim());
+            string like = Ads.AdQueries.LikeContains(search);
             users = users.Where(u => EF.Functions.ILike(u.UserName!, like, @"\") || EF.Functions.ILike(u.Email!, like, @"\"));
         }
 
         if (!string.IsNullOrWhiteSpace(query.Role))
         {
-            string role = query.Role.Trim().ToUpperInvariant();
-            users = users.Where(u => db.UserRoles.Any(ur => ur.UserId == u.Id && db.Roles.Any(r => r.Id == ur.RoleId && r.NormalizedName == role)));
+            string? role = Roles.All.FirstOrDefault(r => r.Equals(query.Role.Trim(), StringComparison.OrdinalIgnoreCase));
+            var members = db.UserIdsInRole(role ?? "");
+            users = users.Where(u => members.Contains(u.Id));
         }
 
         if (query.Reported == true)
@@ -136,14 +139,22 @@ public static class AdminEndpoints
             .Select(h => new BanHistoryResponse(h.Action, h.Reason, h.AdminUser != null ? h.AdminUser.UserName : null, h.PerformedAtUtc))
             .ToListAsync(ct));
 
+    // The body is optional: a ban without a reason needs no JSON at all.
     private static async Task<IResult> BanAsync(
-        string userId, BanRequest request, HttpContext http, UserManager<AppUser> users, UserSessions sessions, AppDbContext db, IHubContext<ChatHub, IChatHubClient> hub)
+        string userId, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] BanRequest? request, HttpContext http, UserManager<AppUser> users, UserSessions sessions, AppDbContext db, IHubContext<ChatHub, IChatHubClient> hub)
     {
         string adminId = http.User.GetUserId();
 
         if (await GuardTargetAsync(userId, adminId, users) is { } refused)
         {
             return refused;
+        }
+
+        string? reason = string.IsNullOrWhiteSpace(request?.Reason) ? null : TextRules.Clean(request.Reason);
+
+        if (reason?.Length > AppUser.BanReasonMax)
+        {
+            return Problems.Validation("reason", TextRules.TooLong(AppUser.BanReasonMax));
         }
 
         AppUser target = (await users.FindByIdAsync(userId))!;
@@ -153,7 +164,7 @@ public static class AdminEndpoints
             return Problems.Conflict("already_banned", $"{target.UserName} is already banned.");
         }
 
-        await BanUserAsync(target, request.Reason, adminId, sessions, hub, db);
+        await BanUserAsync(target, reason, adminId, sessions, hub, db);
 
         return TypedResults.NoContent();
     }
@@ -162,15 +173,24 @@ public static class AdminEndpoints
     private static async Task BanUserAsync(
         AppUser target, string? reason, string adminId, UserSessions sessions, IHubContext<ChatHub, IChatHubClient> hub, AppDbContext db)
     {
+        RecordBan(target, reason, adminId, db);
+        await db.SaveChangesAsync();
+        await EndSuspendedSessionsAsync(target, sessions, hub);
+    }
+
+    private static void RecordBan(AppUser target, string? reason, string adminId, AppDbContext db)
+    {
         target.Status = AccountStatus.Banned;
-        target.BanReason = string.IsNullOrWhiteSpace(reason) ? null : TextRules.Clean(reason);
+        target.BanReason = string.IsNullOrWhiteSpace(reason) ? null : reason;
         target.BannedAtUtc = DateTime.UtcNow;
         target.BannedByUserId = adminId;
 
         db.UserBanHistory.Add(new UserBanHistory { UserId = target.Id, AdminUserId = adminId, Action = BanAction.Ban, Reason = target.BanReason });
-        await db.SaveChangesAsync();
+    }
 
-        // Tell open browser tabs first (they show the "suspended" page), then end every session.
+    // Tell open browser tabs first (they show the "suspended" page), then end every session.
+    private static async Task EndSuspendedSessionsAsync(AppUser target, UserSessions sessions, IHubContext<ChatHub, IChatHubClient> hub)
+    {
         await hub.Clients.User(target.Id).AccountSuspended();
         await sessions.EndAllAsync(target);
     }
@@ -224,6 +244,13 @@ public static class AdminEndpoints
         }
 
         AppUser target = (await users.FindByIdAsync(userId))!;
+
+        // Admins are protected from other admins, so a suspended admin could never be unsuspended here.
+        if (add && roleName == Roles.Admin && target.Status == AccountStatus.Banned)
+        {
+            return Problems.Conflict("target_banned", "Unsuspend this account before making it an admin.");
+        }
+
         bool has = await users.IsInRoleAsync(target, roleName);
 
         if (has == add)
@@ -245,7 +272,7 @@ public static class AdminEndpoints
     }
 
     private static async Task<IResult> DeleteUserAsync(
-        string userId, HttpContext http, UserManager<AppUser> users, UserSessions sessions, AppDbContext db, IFileStorage storage, CancellationToken ct)
+        string userId, HttpContext http, UserManager<AppUser> users, AccountDeletion deletion, CancellationToken ct)
     {
         if (await GuardTargetAsync(userId, http.User.GetUserId(), users) is { } refused)
         {
@@ -254,29 +281,9 @@ public static class AdminEndpoints
 
         AppUser target = (await users.FindByIdAsync(userId))!;
 
-        var fileKeys = await db.AdImages.Where(i => i.OwnerId == userId).Select(i => i.StorageKey).ToListAsync(ct);
-
-        if (target.AvatarKey is not null)
-        {
-            fileKeys.Add(target.AvatarKey);
-        }
-
-        // Ads, images, messages, reports, blocks and ban history go with the user (ON DELETE CASCADE).
-        IdentityResult result = await users.DeleteAsync(target);
-
-        if (!result.Succeeded)
-        {
-            return Problems.Conflict("delete_failed", string.Join(" ", result.Errors.Select(e => e.Description)));
-        }
-
-        sessions.CloseConnections(userId);
-
-        foreach (string key in fileKeys)
-        {
-            await storage.DeleteAsync(key, ct);
-        }
-
-        return TypedResults.NoContent();
+        return await deletion.DeleteAsync(target, ct) is { } error
+            ? Problems.Conflict("delete_failed", error)
+            : TypedResults.NoContent();
     }
 
     // Admins may not act on themselves or on other admins. Returns null when the target is fine.
@@ -358,6 +365,8 @@ public static class AdminEndpoints
             return Problems.Conflict("already_resolved", "This report was already resolved.");
         }
 
+        AppUser? target = null;
+
         if (request.Action == ReportAction.Banned)
         {
             if (await GuardTargetAsync(report.ReportedUserId, adminId, users) is { } refused)
@@ -365,19 +374,46 @@ public static class AdminEndpoints
                 return refused;
             }
 
-            AppUser target = (await users.FindByIdAsync(report.ReportedUserId))!;
-
-            if (target.Status != AccountStatus.Banned)
-            {
-                await BanUserAsync(target, $"Report #{report.Id}: {report.Reason}", adminId, sessions, hub, db);
-            }
+            target = (await users.FindByIdAsync(report.ReportedUserId))!;
         }
 
-        report.Status = ReportStatus.Resolved;
-        report.ActionTaken = request.Action;
-        report.ReviewedByAdminId = adminId;
-        report.ReviewedAtUtc = DateTime.UtcNow;
-        await db.SaveChangesAsync();
+        // Two admins can open the same report. Only the first decision counts: the update below
+        // takes the report only while it is still pending (the row lock makes the second wait and
+        // then find it resolved). Without it, one could dismiss while the other suspended, and the
+        // report would say "dismissed" about a suspended user.
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            DateTime now = DateTime.UtcNow;
+            int taken = await db.ChatReports
+                .Where(r => r.Id == id && r.Status == ReportStatus.Pending)
+                .ExecuteUpdateAsync(u => u
+                    .SetProperty(r => r.Status, ReportStatus.Resolved)
+                    .SetProperty(r => r.ActionTaken, request.Action)
+                    .SetProperty(r => r.ReviewedByAdminId, adminId)
+                    .SetProperty(r => r.ReviewedAtUtc, now));
+
+            if (taken == 0)
+            {
+                return Problems.Conflict("already_resolved", "This report was already resolved.");
+            }
+
+            if (target is { Status: not AccountStatus.Banned })
+            {
+                RecordBan(target, $"Report #{report.Id}: {report.Reason}", adminId, db);
+                await db.SaveChangesAsync();
+            }
+            else
+            {
+                target = null; // already suspended: nothing more to do
+            }
+
+            await transaction.CommitAsync();
+        }
+
+        if (target is not null)
+        {
+            await EndSuspendedSessionsAsync(target, sessions, hub);
+        }
 
         return TypedResults.NoContent();
     }

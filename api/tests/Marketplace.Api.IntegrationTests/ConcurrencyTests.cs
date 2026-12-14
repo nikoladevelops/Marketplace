@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Marketplace.Api.Domain;
 using Marketplace.Api.IntegrationTests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
 
 namespace Marketplace.Api.IntegrationTests;
 
@@ -141,5 +142,62 @@ public sealed class ConcurrencyTests(ApiFactory factory) : IClassFixture<ApiFact
         var responses = await AllAtOnce(_ => user.Client.PutAsync("/api/me/avatar", TestData.ImageForm(TestData.Png)));
 
         NoServerErrors(responses);
+    }
+
+    // Two tabs editing the photos of one ad while a third deletes it: afterwards every photo row must
+    // still have its file and every file its row (no lost pictures, no orphan files on disk).
+    [Fact]
+    public async Task Editing_and_deleting_one_ad_at_once_keeps_files_and_rows_in_step()
+    {
+        for (int round = 0; round < 3; round++)
+        {
+            TestUser seller = await factory.CreateUserAsync();
+            var images = new List<Guid>();
+
+            for (int i = 0; i < 8; i++)
+            {
+                images.Add(await seller.Client.UploadImageAsync());
+            }
+
+            var created = await seller.Client.PostAsJsonAsync("/api/ads", TestData.NewAd(images[0]) with { ImageIds = [images[0], images[1]] });
+            AdDto ad = await created.ReadAsync<AdDto>();
+
+            var edits = Enumerable.Range(0, Copies).Select(i =>
+                seller.Client.PutAsJsonAsync($"/api/ads/{ad.Id}", TestData.NewAd(images[0]) with { ImageIds = [images[i % 8], images[(i + 3) % 8]] }));
+            var delete = seller.Client.DeleteAsync($"/api/ads/{ad.Id}");
+
+            NoServerErrors(await Task.WhenAll(edits.Append(delete)));
+        }
+
+        await factory.UseDbAsync(async db =>
+        {
+            var rows = (await db.AdImages.Select(i => i.StorageKey).ToListAsync()).ToHashSet();
+            var files = Directory.EnumerateFiles(Path.Combine(factory.StoragePath, "ads"))
+                .Select(f => "ads/" + Path.GetFileName(f)).ToHashSet();
+
+            files.Except(rows).ShouldBeEmpty("files without a row");
+            rows.Except(files).ShouldBeEmpty("rows without a file");
+        });
+    }
+
+    // The ad disappears between a request's checks and its insert: the database refuses the row
+    // (foreign key). That is the same "changed at the same moment" conflict, not a server error.
+    [Fact]
+    public async Task Saving_or_messaging_an_ad_while_it_is_deleted_is_no_server_error()
+    {
+        for (int round = 0; round < 5; round++)
+        {
+            TestUser seller = await factory.CreateUserAsync();
+            TestUser buyer = await factory.CreateUserAsync();
+            AdDto ad = await seller.Client.CreateAdAsync();
+
+            var requests = Enumerable.Range(0, Copies).SelectMany(i => new[]
+            {
+                buyer.Client.PutAsync($"/api/me/saved/{ad.Id}", null),
+                buyer.Client.PostAsJsonAsync($"/api/chat/threads/{ad.Id}/{seller.UserName}/messages", new { body = $"Hello {i}" }),
+            }).Append(seller.Client.DeleteAsync($"/api/ads/{ad.Id}"));
+
+            NoServerErrors(await Task.WhenAll(requests));
+        }
     }
 }

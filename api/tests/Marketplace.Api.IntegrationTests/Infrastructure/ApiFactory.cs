@@ -55,6 +55,7 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
             ["RateLimits:SearchesPerMinute"] = "10000",
             ["RateLimits:ContactRevealsPerHour"] = "10000",
             ["RateLimits:AdsPerHour"] = "10000",
+            ["RateLimits:EditsPerMinute"] = "10000",
             ["Ai:Endpoint"] = "http://fake-ai.invalid/v1",
             ["Ai:Model"] = "fake",
         };

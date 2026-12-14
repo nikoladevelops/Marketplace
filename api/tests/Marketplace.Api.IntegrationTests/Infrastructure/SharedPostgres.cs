@@ -11,7 +11,9 @@ public static class SharedPostgres
     private static readonly Lazy<Task<PostgreSqlContainer>> Container = new(async () =>
     {
         // Same image as docker-compose.yml, so tests run against the production database version.
-        var container = new PostgreSqlBuilder("postgres:18.7").Build();
+        // Test classes run in parallel, each with its own API and connection pool: the default limit of
+        // 100 connections ran out under load and requests failed with "too many clients already".
+        var container = new PostgreSqlBuilder("postgres:18.7").WithCommand("-c", "max_connections=400").Build();
         await container.StartAsync();
         return container;
     });
@@ -28,7 +30,8 @@ public static class SharedPostgres
             await command.ExecuteNonQueryAsync();
         }
 
-        return new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Database = name }.ConnectionString;
+        // A small pool per API instance (the default is 100): tests need few connections at a time.
+        return new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Database = name, MaxPoolSize = 20 }.ConnectionString;
     }
 }
 

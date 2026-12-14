@@ -8,7 +8,7 @@ public sealed class FakeChatClient : IChatClient
     public string NextResponse { get; set; } = """{"title":"Red bicycle","description":"A red city bicycle in good condition with a basket.","category":"Sports & Outdoors"}""";
     public List<ChatMessage> LastMessages { get; } = [];
 
-    // Answers for the next calls, in order (a Bulgarian draft asks twice: describe, then translate).
+    // Answers for the next calls, in order (one per draft, in either language).
     // When empty, every call gets NextResponse.
     public Queue<string> Responses { get; } = new();
 

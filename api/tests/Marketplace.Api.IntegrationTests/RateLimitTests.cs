@@ -44,6 +44,7 @@ public sealed class LowLimitsFactory : ApiFactory
         settings["RateLimits:MessagesPerMinute"] = "3";
         settings["RateLimits:SearchesPerMinute"] = "3";
         settings["RateLimits:AdsPerHour"] = "2";
+        settings["RateLimits:EditsPerMinute"] = "3";
     }
 }
 
@@ -67,6 +68,23 @@ public sealed class RateLimitTests(LowLimitsFactory factory) : IClassFixture<Low
         statuses.Skip(3).ShouldAllBe(s => s == HttpStatusCode.TooManyRequests);
     }
 
+    // Every edit takes locks and rewrites rows (and files): a script must not send thousands a minute.
+    [Fact]
+    public async Task Editing_the_profile_is_rate_limited_per_user()
+    {
+        TestUser user = await factory.CreateUserAsync();
+        var statuses = new List<HttpStatusCode>();
+
+        for (int i = 0; i < 5; i++)
+        {
+            var response = await user.Client.PutAsJsonAsync("/api/me/profile", new { description = $"About me {i}", phoneNumber = (string?)null, showPhone = false, showEmail = false });
+            statuses.Add(response.StatusCode);
+        }
+
+        statuses.Take(3).ShouldAllBe(s => s == HttpStatusCode.OK);
+        statuses.Skip(3).ShouldAllBe(s => s == HttpStatusCode.TooManyRequests);
+    }
+
     // Search is the most expensive public query, so a bot must not be able to hammer it.
     [Fact]
     public async Task Searching_is_rate_limited()
@@ -81,6 +99,26 @@ public sealed class RateLimitTests(LowLimitsFactory factory) : IClassFixture<Low
 
         statuses.Take(3).ShouldAllBe(s => s == HttpStatusCode.OK);
         statuses.Skip(3).ShouldAllBe(s => s == HttpStatusCode.TooManyRequests);
+    }
+
+    // The refusal is a normal problem response: a code, a message in the user's language and when to retry.
+    [Fact]
+    public async Task A_refused_request_says_why_and_when_to_try_again()
+    {
+        // Signed in: counted per account, so the visitor test above keeps its own budget.
+        HttpClient client = (await factory.CreateUserAsync()).Client;
+        client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("bg");
+        HttpResponseMessage response = null!;
+
+        for (int i = 0; i < 5; i++)
+        {
+            response = await client.GetAsync($"/api/ads?q=lamp{i}");
+        }
+
+        response.StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
+        (await response.ProblemCodeAsync()).ShouldBe("rate_limited");
+        (await response.Content.ReadAsStringAsync()).ShouldContain("Твърде много заявки");
+        response.Headers.RetryAfter.ShouldNotBeNull();
     }
 
     // Deleting and re-posting the same ad over and over would keep it at the top of "Newest".
@@ -178,5 +216,27 @@ public sealed class ClientKeyTests
         string keyB = RateLimits.ClientKey(IPAddress.Parse(b));
 
         (keyA == keyB).ShouldBe(same);
+    }
+}
+
+public sealed class ParallelSpamTests(SpamLimitFactory factory) : IClassFixture<SpamLimitFactory>
+{
+    // Six first messages sent at the same moment must not slip past the daily limit of two.
+    [Fact]
+    public async Task The_new_conversation_limit_holds_for_parallel_first_messages()
+    {
+        TestUser spammer = await factory.CreateUserAsync();
+        var ads = new List<(string Seller, int AdId)>();
+
+        for (int i = 0; i < 6; i++)
+        {
+            TestUser seller = await factory.CreateUserAsync();
+            ads.Add((seller.UserName, (await seller.Client.CreateAdAsync()).Id));
+        }
+
+        var responses = await Task.WhenAll(ads.Select(a =>
+            spammer.Client.PostAsJsonAsync($"/api/chat/threads/{a.AdId}/{a.Seller}/messages", new { body = "Great deal at my shop" })));
+
+        responses.Count(r => r.StatusCode == HttpStatusCode.OK).ShouldBe(2);
     }
 }

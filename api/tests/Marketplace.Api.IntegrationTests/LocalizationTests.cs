@@ -21,8 +21,8 @@ public sealed class LocalizationTests(ApiFactory factory) : IClassFixture<ApiFac
     [Fact]
     public async Task Error_messages_are_english_by_default_and_bulgarian_on_request()
     {
-        var english = await factory.CreateClient().PostAsJsonAsync("/api/auth/login", new { login = "nobody", password = "Wrong-Passw0rd!" });
-        var bulgarian = await Bulgarian().PostAsJsonAsync("/api/auth/login", new { login = "nobody", password = "Wrong-Passw0rd!" });
+        var english = await factory.CreateClient().PostAsJsonAsync("/api/auth/login", new { login = $"nobody{Guid.NewGuid():N}", password = "Wrong-Passw0rd!" });
+        var bulgarian = await Bulgarian().PostAsJsonAsync("/api/auth/login", new { login = $"nobody{Guid.NewGuid():N}", password = "Wrong-Passw0rd!" });
 
         (await DetailAsync(english)).ShouldBe("Wrong user name or password.");
         (await DetailAsync(bulgarian)).ShouldBe("Грешно потребителско име или парола.");
@@ -95,7 +95,7 @@ public sealed class LocalizationTests(ApiFactory factory) : IClassFixture<ApiFac
         HttpClient client = factory.CreateClient();
         client.DefaultRequestHeaders.TryAddWithoutValidation("Accept-Language", acceptLanguage);
 
-        var response = await client.PostAsJsonAsync("/api/auth/login", new { login = "nobody", password = "Wrong-Passw0rd!" });
+        var response = await client.PostAsJsonAsync("/api/auth/login", new { login = $"nobody{Guid.NewGuid():N}", password = "Wrong-Passw0rd!" });
 
         (await DetailAsync(response)).ShouldBe(expected);
     }

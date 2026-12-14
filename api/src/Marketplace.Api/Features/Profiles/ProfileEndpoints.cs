@@ -8,6 +8,7 @@ using Marketplace.Api.Infrastructure.Storage;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace Marketplace.Api.Features.Profiles;
@@ -36,7 +37,7 @@ public sealed record MyProfileResponse(
     bool ShowEmail);
 
 public sealed record UpdateProfileRequest(
-    [property: StringLength(250)] string? Description,
+    [property: StringLength(AppUser.DescriptionMax)] string? Description,
     [property: StringLength(15)] string? PhoneNumber,
     bool ShowPhone,
     bool ShowEmail);
@@ -44,6 +45,8 @@ public sealed record UpdateProfileRequest(
 public sealed record ChangePasswordRequest(
     [property: Required, StringLength(100)] string CurrentPassword,
     [property: Required, StringLength(100, MinimumLength = 8)] string NewPassword);
+
+public sealed record DeleteAccountRequest([property: Required, StringLength(100)] string Password);
 
 public static class ProfileEndpoints
 {
@@ -58,11 +61,13 @@ public static class ProfileEndpoints
 
         var me = app.MapGroup("/api/me").WithTags("Profiles").RequireAuthorization();
         me.MapGet("/profile", GetMineAsync).WithName("GetMyProfile");
-        me.MapPut("/profile", UpdateMineAsync).WithName("UpdateMyProfile");
+        me.MapPut("/profile", UpdateMineAsync).WithName("UpdateMyProfile").RequireRateLimiting(RateLimits.Edits);
         me.MapPut("/avatar", UploadAvatarAsync).WithName("UploadAvatar")
             .RequireRateLimiting(RateLimits.Uploads).WithRequestSizeLimit(RequestLimits.OneImageBytes).DisableAntiforgery();
-        me.MapDelete("/avatar", DeleteAvatarAsync).WithName("DeleteAvatar");
+        me.MapDelete("/avatar", DeleteAvatarAsync).WithName("DeleteAvatar").RequireRateLimiting(RateLimits.Edits);
         me.MapPost("/password", ChangePasswordAsync).WithName("ChangePassword").RequireRateLimiting(RateLimits.Auth);
+        me.MapDelete("/", DeleteAccountAsync).WithName("DeleteMyAccount")
+            .Produces(204).ProducesValidationProblem().ProducesProblem(403).ProducesProblem(409).RequireRateLimiting(RateLimits.Auth);
     }
 
     private static async Task<Results<Ok<PublicProfileResponse>, ProblemHttpResult>> GetPublicAsync(
@@ -71,12 +76,13 @@ public static class ProfileEndpoints
         string? viewerId = http.User.FindUserId();
         bool viewerIsAdmin = http.User.IsAdmin();
 
+        var admins = db.UserIdsInRole(Roles.Admin);
         var user = await db.Users.AsNoTracking()
             .Where(u => u.NormalizedUserName == userName.ToUpperInvariant())
             .Select(u => new
             {
                 u.Id, u.UserName, u.Description, u.AvatarKey, u.CreatedAtUtc, u.PhoneNumber, u.ShowPhone, u.Email, u.ShowEmail, u.Status,
-                IsAdmin = db.UserRoles.Any(ur => ur.UserId == u.Id && db.Roles.Any(r => r.Id == ur.RoleId && r.Name == Roles.Admin)),
+                IsAdmin = admins.Contains(u.Id),
                 IsBlockedByMe = viewerId != null && db.UserBlocks.Any(b => b.BlockerId == viewerId && b.BlockedId == u.Id),
             })
             .FirstOrDefaultAsync(ct);
@@ -88,13 +94,17 @@ public static class ProfileEndpoints
 
         bool fullContact = viewerId == user.Id || viewerIsAdmin;
 
+        // A suspended account keeps its name (old chats still point to it), but its picture, what it wrote
+        // and how to reach it are gone for everyone except admins: those are often what got it suspended.
+        bool hidden = user.Status == AccountStatus.Banned && !fullContact;
+
         return TypedResults.Ok(new PublicProfileResponse(
             user.UserName!,
-            user.Description,
-            user.AvatarKey is null ? null : storage.GetUrl(user.AvatarKey),
+            hidden ? null : user.Description,
+            hidden || user.AvatarKey is null ? null : storage.GetUrl(user.AvatarKey),
             user.CreatedAtUtc,
-            ContactVisibility.Resolve(user.PhoneNumber, user.ShowPhone, fullContact, ContactVisibility.CensorPhone),
-            ContactVisibility.Resolve(user.Email, user.ShowEmail, fullContact, ContactVisibility.CensorEmail),
+            hidden ? null : ContactVisibility.Resolve(user.PhoneNumber, user.ShowPhone, fullContact, ContactVisibility.CensorPhone),
+            hidden ? null : ContactVisibility.Resolve(user.Email, user.ShowEmail, fullContact, ContactVisibility.CensorEmail),
             user.Status == AccountStatus.Banned,
             user.IsAdmin,
             user.IsBlockedByMe));
@@ -173,6 +183,11 @@ public static class ProfileEndpoints
 
         string description = TextRules.Clean(request.Description);
 
+        if (description.Length > AppUser.DescriptionMax)
+        {
+            return Problems.Validation("description", TextRules.TooLong(AppUser.DescriptionMax));
+        }
+
         if (TextRules.ContainsLink(description))
         {
             return Problems.Validation("description", "Links are not allowed in profiles.");
@@ -198,33 +213,41 @@ public static class ProfileEndpoints
             return Problems.Validation("file", error!);
         }
 
-        AppUser user = await db.Users.FirstAsync(u => u.Id == http.User.GetUserId(), ct);
-        string? oldKey = user.AvatarKey;
+        string newKey = await storage.SaveAsync(new MemoryStream(jpeg), "avatars", ImageProcessor.Extension, ct);
+        (AppUser User, string? OldKey) swap = default;
+        await storage.DeleteIfFailsAsync(newKey, async () => swap = await ReplaceAvatarAsync(http.User.GetUserId(), newKey, db, ct));
 
-        user.AvatarKey = await storage.SaveAsync(new MemoryStream(jpeg), "avatars", ImageProcessor.Extension, ct);
-        await db.SaveChangesAsync(ct);
-
-        if (oldKey is not null)
-        {
-            await storage.DeleteAsync(oldKey, ct);
-        }
-
-        return TypedResults.Ok(ToMyProfile(user, storage));
+        return TypedResults.Ok(await FinishAvatarChangeAsync(swap, storage, ct));
     }
 
-    private static async Task<Ok<MyProfileResponse>> DeleteAvatarAsync(HttpContext http, AppDbContext db, IFileStorage storage, CancellationToken ct)
-    {
-        AppUser user = await db.Users.FirstAsync(u => u.Id == http.User.GetUserId(), ct);
-        string? oldKey = user.AvatarKey;
-        user.AvatarKey = null;
-        await db.SaveChangesAsync(ct);
+    private static async Task<Ok<MyProfileResponse>> DeleteAvatarAsync(HttpContext http, AppDbContext db, IFileStorage storage, CancellationToken ct) =>
+        TypedResults.Ok(await FinishAvatarChangeAsync(await ReplaceAvatarAsync(http.User.GetUserId(), null, db, ct), storage, ct));
 
-        if (oldKey is not null)
+    // Swaps the avatar key and returns the previous one. The user lock makes parallel changes take
+    // turns, so each one sees (and then deletes) the picture the one before it saved: no file is left behind.
+    private static async Task<(AppUser User, string? OldKey)> ReplaceAvatarAsync(string userId, string? newKey, AppDbContext db, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.LockUserAsync(userId, ct);
+
+        AppUser user = await db.Users.FirstAsync(u => u.Id == userId, ct);
+        string? oldKey = user.AvatarKey;
+        user.AvatarKey = newKey;
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+
+        return (user, oldKey);
+    }
+
+    // The old file is deleted after the database points to the new one.
+    private static async Task<MyProfileResponse> FinishAvatarChangeAsync((AppUser User, string? OldKey) swap, IFileStorage storage, CancellationToken ct)
+    {
+        if (swap.OldKey is not null)
         {
-            await storage.DeleteAsync(oldKey, ct);
+            await storage.DeleteAsync(swap.OldKey, ct);
         }
 
-        return TypedResults.Ok(ToMyProfile(user, storage));
+        return ToMyProfile(swap.User, storage);
     }
 
     // Changing the password rotates the security stamp, which signs out every other session.
@@ -252,8 +275,6 @@ public static class ProfileEndpoints
             });
         }
 
-        sessions.CloseConnections(user.Id);
-
         var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
 
         if (cookie.Succeeded)
@@ -261,6 +282,43 @@ public static class ProfileEndpoints
             await signIn.RefreshSignInAsync(user);
         }
 
+        sessions.CloseConnectionsAfterResponse(http, user.Id);
+
+        return TypedResults.NoContent();
+    }
+
+    // The password is asked again, so an unlocked computer or a stolen session cannot delete the account.
+    // Admins cannot delete themselves: the last one would leave the site without moderation.
+    private static async Task<IResult> DeleteAccountAsync(
+        [FromBody] DeleteAccountRequest request, HttpContext http, UserManager<AppUser> users, SignInManager<AppUser> signIn,
+        AccountDeletion deletion, AppDbContext db, CancellationToken ct)
+    {
+        AppUser user = (await users.FindByIdAsync(http.User.GetUserId()))!;
+
+        if (await users.IsInRoleAsync(user, Roles.Admin))
+        {
+            return Problems.Forbidden("admin_account",
+                "An admin account cannot be deleted. Remove the admin role from the server command line first (dotnet run -- user:remove-role).");
+        }
+
+        if (!await users.CheckPasswordAsync(user, request.Password))
+        {
+            return Problems.Validation("password", "The password is wrong.");
+        }
+
+        // The account's chats and the reports about them go with it (ON DELETE CASCADE): someone who was
+        // reported must not escape the review by deleting the account and its evidence.
+        if (await db.ChatReports.AnyAsync(r => r.ReportedUserId == user.Id && r.Status == ReportStatus.Pending, ct))
+        {
+            return Problems.Conflict("under_review", "Someone reported a chat with you and a moderator has not reviewed it yet. You can delete the account after that.");
+        }
+
+        if (await deletion.DeleteAsync(user, ct) is { } error)
+        {
+            return Problems.Conflict("delete_failed", error);
+        }
+
+        await signIn.SignOutAsync();
         return TypedResults.NoContent();
     }
 

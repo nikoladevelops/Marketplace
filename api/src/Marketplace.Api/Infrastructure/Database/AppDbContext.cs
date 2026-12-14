@@ -18,6 +18,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
     public DbSet<ChatReport> ChatReports => Set<ChatReport>();
     public DbSet<UserBlock> UserBlocks => Set<UserBlock>();
+    public DbSet<SavedAd> SavedAds => Set<SavedAd>();
     public DbSet<UserBanHistory> UserBanHistory => Set<UserBanHistory>();
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
@@ -26,9 +27,19 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
     public Task LockUserAsync(string userId, CancellationToken ct) =>
         Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtext({userId}))", ct);
 
+    // The ids of a role's members, to use inside other queries:
+    //   var admins = db.UserIdsInRole(Roles.Admin);  ...Select(u => new { IsAdmin = admins.Contains(u.Id) })
+    // (assigned to a variable first: EF Core inlines a captured query, but cannot translate a method call).
+    public IQueryable<string> UserIdsInRole(string role) =>
+        UserRoles.Where(ur => Roles.Any(r => r.Id == ur.RoleId && r.Name == role)).Select(ur => ur.UserId);
+
     // True when an insert failed because a unique index already contains the value.
     public static bool IsUniqueViolation(DbUpdateException ex) =>
         ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
+
+    // A row points to something deleted a moment ago (a message for an ad that was just removed).
+    public static bool IsForeignKeyViolation(DbUpdateException ex) =>
+        ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation };
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -43,9 +54,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             // both pass that check. Only a unique index stops the second one; with two equal emails
             // every later lookup by email (sign-in included) would fail.
             e.HasIndex(u => u.NormalizedEmail).HasDatabaseName("EmailIndex").IsUnique();
-            e.Property(u => u.Description).HasMaxLength(250);
+            e.Property(u => u.Description).HasMaxLength(AppUser.DescriptionMax);
             e.Property(u => u.AvatarKey).HasMaxLength(200);
-            e.Property(u => u.BanReason).HasMaxLength(500);
+            e.Property(u => u.BanReason).HasMaxLength(AppUser.BanReasonMax);
             e.Property(u => u.Status).HasConversion<string>().HasMaxLength(16);
             e.HasIndex(u => u.Status);
             // Keep the banned user when the admin who banned them is deleted.
@@ -140,10 +151,19 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.ToTable(t => t.HasCheckConstraint("CK_UserBlocks_NotSelf", "\"BlockerId\" <> \"BlockedId\""));
         });
 
+        b.Entity<SavedAd>(e =>
+        {
+            e.HasKey(x => new { x.UserId, x.AdId });
+            e.HasIndex(x => new { x.UserId, x.SavedAtUtc });
+            e.HasIndex(x => x.AdId);
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Ad).WithMany().HasForeignKey(x => x.AdId).OnDelete(DeleteBehavior.Cascade);
+        });
+
         b.Entity<UserBanHistory>(e =>
         {
             e.Property(h => h.Action).HasConversion<string>().HasMaxLength(16);
-            e.Property(h => h.Reason).HasMaxLength(500);
+            e.Property(h => h.Reason).HasMaxLength(AppUser.BanReasonMax);
             e.HasIndex(h => new { h.UserId, h.PerformedAtUtc });
             e.HasOne(h => h.User).WithMany().HasForeignKey(h => h.UserId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(h => h.AdminUser).WithMany().HasForeignKey(h => h.AdminUserId).OnDelete(DeleteBehavior.SetNull);

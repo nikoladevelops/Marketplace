@@ -25,6 +25,7 @@ public sealed class OrphanImageCleanup(IServiceScopeFactory scopes, ILogger<Orph
         while (await timer.WaitForNextTickAsync(stoppingToken));
     }
 
+    // In batches of 500, until none are left: a busy day can leave more than one batch.
     public async Task<int> RunOnceAsync(CancellationToken ct)
     {
         using var scope = scopes.CreateScope();
@@ -32,21 +33,34 @@ public sealed class OrphanImageCleanup(IServiceScopeFactory scopes, ILogger<Orph
         var storage = scope.ServiceProvider.GetRequiredService<IFileStorage>();
 
         DateTime cutoff = DateTime.UtcNow.AddDays(-1);
-        var orphans = await db.AdImages.Where(i => i.AdId == null && i.CreatedAtUtc < cutoff).Take(500).ToListAsync(ct);
+        int deleted = 0;
+        List<string> keys;
 
-        db.AdImages.RemoveRange(orphans);
-        await db.SaveChangesAsync(ct);
-
-        foreach (var image in orphans)
+        do
         {
-            await storage.DeleteAsync(image.StorageKey, ct);
+            // One statement that deletes and returns what it deleted. The second "AdId" IS NULL is checked
+            // again on rows a parallel request just attached to an ad: those stay, and so do their files.
+            keys = await db.Database.SqlQuery<string>($"""
+                DELETE FROM "AdImages"
+                WHERE "Id" IN (SELECT "Id" FROM "AdImages" WHERE "AdId" IS NULL AND "CreatedAtUtc" < {cutoff} ORDER BY "Id" LIMIT 500)
+                  AND "AdId" IS NULL
+                RETURNING "StorageKey" AS "Value"
+                """).ToListAsync(ct);
+
+            foreach (string key in keys)
+            {
+                await storage.DeleteAsync(key, ct);
+            }
+
+            deleted += keys.Count;
+        }
+        while (keys.Count == 500);
+
+        if (deleted > 0)
+        {
+            logger.LogInformation("Deleted {Count} unused uploads.", deleted);
         }
 
-        if (orphans.Count > 0)
-        {
-            logger.LogInformation("Deleted {Count} unused uploads.", orphans.Count);
-        }
-
-        return orphans.Count;
+        return deleted;
     }
 }

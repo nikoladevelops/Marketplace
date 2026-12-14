@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261213154004_UniqueEmail";
+    public override string LastMigrationId => "20261213172928_SavedAds";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -429,6 +429,26 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("ChatReports");
             });
 
+        modelBuilder.Entity("Marketplace.Api.Domain.SavedAd", b =>
+            {
+                b.Property<string>("UserId")
+                    .HasColumnType("text");
+
+                b.Property<int>("AdId")
+                    .HasColumnType("integer");
+
+                b.Property<DateTime>("SavedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("UserId", "AdId");
+
+                b.HasIndex("AdId");
+
+                b.HasIndex("UserId", "SavedAtUtc");
+
+                b.ToTable("SavedAds");
+            });
+
         modelBuilder.Entity("Marketplace.Api.Domain.UserBanHistory", b =>
             {
                 var id = b.Property<int>("Id")
@@ -766,6 +786,25 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Reporter");
 
                 b.Navigation("ReviewedByAdmin");
+            });
+
+        modelBuilder.Entity("Marketplace.Api.Domain.SavedAd", b =>
+            {
+                b.HasOne("Marketplace.Api.Domain.Ad", "Ad")
+                    .WithMany()
+                    .HasForeignKey("AdId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Marketplace.Api.Domain.AppUser", "User")
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Ad");
+
+                b.Navigation("User");
             });
 
         modelBuilder.Entity("Marketplace.Api.Domain.UserBanHistory", b =>

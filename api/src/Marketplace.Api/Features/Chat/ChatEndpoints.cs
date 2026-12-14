@@ -64,7 +64,12 @@ public static class ChatEndpoints
 
         return TypedResults.Ok(new ThreadResponse(
             new ThreadAdResponse(thread.Ad.Id, thread.Ad.Title, thread.Ad.Price, chat.Url(thread.AdImageKey), thread.AdOwnerUserName),
-            new ThreadPartnerResponse(thread.Partner.UserName, chat.Url(thread.Partner.AvatarKey), thread.Partner.IsAdmin, thread.Partner.Status == AccountStatus.Banned),
+            new ThreadPartnerResponse(
+                thread.Partner.UserName,
+                // A suspended account's picture is hidden like the rest of its profile (often it is why it was suspended).
+                thread.Partner.Status == AccountStatus.Banned ? null : chat.Url(thread.Partner.AvatarKey),
+                thread.Partner.IsAdmin,
+                thread.Partner.Status == AccountStatus.Banned),
             messages,
             hasOlder,
             blockedByMe,
@@ -142,6 +147,11 @@ public static class ChatEndpoints
             return Problems.Validation("description", $"Describe what happened in at least {ChatReport.DescriptionMin} characters.");
         }
 
+        if (description.Length > ChatReport.DescriptionMax)
+        {
+            return Problems.Validation("description", TextRules.TooLong(ChatReport.DescriptionMax));
+        }
+
         // Only a chat the other person actually wrote in can be reported, so admins never get empty reports.
         if (!await chat.PartnerHasWrittenAsync(thread, ct))
         {
@@ -204,6 +214,12 @@ public static class ChatEndpoints
             }
         }
 
+        // What they wrote before the block counts as seen: it must not keep the unread badge lit for ever.
+        // (The chat itself stays readable, e.g. as evidence for a report.)
+        await db.ChatMessages
+            .Where(m => m.SenderId == target.Id && m.ReceiverId == meId && m.ReadAtUtc == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(m => m.ReadAtUtc, DateTime.UtcNow), ct);
+
         return TypedResults.NoContent();
     }
 
@@ -224,9 +240,13 @@ public static class ChatEndpoints
 
     private sealed record UserRef(string Id, bool IsAdmin);
 
-    private static Task<UserRef?> FindUserAsync(string userName, AppDbContext db, CancellationToken ct) =>
-        db.Users.AsNoTracking()
+    private static Task<UserRef?> FindUserAsync(string userName, AppDbContext db, CancellationToken ct)
+    {
+        var admins = db.UserIdsInRole(Roles.Admin);
+
+        return db.Users.AsNoTracking()
             .Where(u => u.NormalizedUserName == userName.ToUpperInvariant())
-            .Select(u => new UserRef(u.Id, db.UserRoles.Any(ur => ur.UserId == u.Id && db.Roles.Any(r => r.Id == ur.RoleId && r.Name == Roles.Admin))))
+            .Select(u => new UserRef(u.Id, admins.Contains(u.Id)))
             .FirstOrDefaultAsync(ct);
+    }
 }

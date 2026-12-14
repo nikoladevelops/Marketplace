@@ -134,6 +134,33 @@ public sealed class AdminTests(ApiFactory factory) : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public async Task Two_admins_deciding_a_report_at_once_cannot_both_win()
+    {
+        TestUser first = await factory.CreateUserAsync(Roles.Admin);
+        TestUser second = await factory.CreateUserAsync(Roles.Admin);
+        TestUser seller = await factory.CreateUserAsync();
+        TestUser scammer = await factory.CreateUserAsync();
+        AdDto ad = await seller.Client.CreateAdAsync();
+        await scammer.Client.PostAsJsonAsync($"/api/chat/threads/{ad.Id}/{seller.UserName}/messages", new { body = "Pay first" });
+        await seller.Client.PostAsJsonAsync($"/api/chat/threads/{ad.Id}/{scammer.UserName}/report", new { reason = "Scam", description = "Wants the money before meeting." });
+        var reports = await (await first.Client.GetAsync($"/api/admin/reports?reportedUserId={scammer.Id}")).ReadAsync<PagedDto<ReportDto>>();
+        int id = reports.Items.Single().Id;
+
+        HttpResponseMessage[] answers = await Task.WhenAll(
+            first.Client.PostAsJsonAsync($"/api/admin/reports/{id}/resolve", new { action = "Banned" }),
+            second.Client.PostAsJsonAsync($"/api/admin/reports/{id}/resolve", new { action = "Dismissed" }));
+
+        answers.Count(a => a.StatusCode == HttpStatusCode.NoContent).ShouldBe(1);
+        answers.Count(a => a.StatusCode == HttpStatusCode.Conflict).ShouldBe(1);
+
+        // The report says what happened to the user.
+        var log = await (await first.Client.GetAsync($"/api/admin/reports/{id}/chat")).ReadAsync<ReportChatDto>();
+        bool banned = answers[0].StatusCode == HttpStatusCode.NoContent;
+        log.Report.ActionTaken.ShouldBe(banned ? "Banned" : "Dismissed");
+        (await scammer.Client.GetAsync("/api/auth/me")).StatusCode.ShouldBe(banned ? HttpStatusCode.Forbidden : HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task Admin_reads_a_reported_chat_and_resolves_it_with_a_ban()
     {
         TestUser admin = await factory.CreateUserAsync(Roles.Admin);

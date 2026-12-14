@@ -10,6 +10,7 @@ using Marketplace.Api.Features.Auth;
 using Marketplace.Api.Features.Categories;
 using Marketplace.Api.Features.Chat;
 using Marketplace.Api.Features.Profiles;
+using Marketplace.Api.Features.Saved;
 using Marketplace.Api.Features.Recommendations;
 using Marketplace.Api.Features.Uploads;
 using Marketplace.Api.Infrastructure.Auth;
@@ -69,6 +70,7 @@ connection.Options = $"{connection.Options} -c pg_trgm.word_similarity_threshold
 // Pooled: contexts are reset and reused instead of created for every request.
 builder.Services.AddDbContextPool<AppDbContext>(options => options.UseNpgsql(connection.ConnectionString));
 builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<UnknownLoginFailures>();
 builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>();
 
 // The keys that sign login cookies, tokens and challenges are stored in Postgres, so sessions survive
@@ -86,11 +88,15 @@ if (!string.IsNullOrWhiteSpace(keyCertificatePath))
 // ---------- HTTP basics ----------
 // Every error response passes through here, so its messages can be translated (Accept-Language: bg).
 builder.Services.AddExceptionHandler<ConflictExceptionHandler>();
+builder.Services.AddExceptionHandler<BadRequestExceptionHandler>();
+// By default only Development throws for unreadable requests; elsewhere they got an empty 400.
+// Throwing everywhere sends them all through BadRequestExceptionHandler: one clear answer in every environment.
+builder.Services.Configure<RouteHandlerOptions>(o => o.ThrowOnBadRequest = true);
 builder.Services.AddProblemDetails(o => o.CustomizeProblemDetails = ctx => Translations.Apply(ctx.ProblemDetails, ctx.HttpContext));
 builder.Services.AddValidation();
 builder.Services.ConfigureHttpJsonOptions(o =>
 {
-    o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()); // enums travel as "Pending", not 0
+    o.SerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false)); // "Pending", never 0 or 99
     o.SerializerOptions.NumberHandling = JsonNumberHandling.Strict;      // numbers are numbers, never "12"
 });
 builder.Services.AddOpenApi();
@@ -183,6 +189,7 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<OrphanImageCleanup
 builder.Services.AddSignalR(o => o.MaximumReceiveMessageSize = 32 * 1024);
 builder.Services.AddSingleton<ChatConnections>();
 builder.Services.AddScoped<UserSessions>();
+builder.Services.AddScoped<AccountDeletion>();
 builder.Services.Configure<ChatLimits>(builder.Configuration.GetSection("Chat"));
 builder.Services.AddScoped<ChatService>();
 
@@ -285,6 +292,7 @@ app.MapAdEndpoints();
 app.MapUploadEndpoints();
 app.MapProfileEndpoints();
 app.MapChatEndpoints();
+app.MapSavedEndpoints();
 app.MapAdminEndpoints();
 app.MapAiEndpoints();
 app.MapRecommendationEndpoints();

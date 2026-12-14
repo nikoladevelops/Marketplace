@@ -17,12 +17,26 @@ public sealed class UserSessions(UserManager<AppUser> users, ChatConnections con
         CloseConnections(user.Id);
     }
 
-    // For changes that already gave the user a new security stamp (a password change) or removed
-    // the account: only the chat connections and the cached check are left. The current browser tab
-    // reconnects with its renewed cookie.
+    // For changes that already gave the user a new security stamp or removed the account: only the
+    // chat connections and the cached check are left.
     public void CloseConnections(string userId)
     {
-        cache.Remove(SessionValidationMiddleware.CacheKey(userId));
+        ForgetCachedCheck(userId);
         connections.CloseAll(userId);
     }
+
+    // A password change keeps the current browser signed in with a renewed cookie. Its chat connection
+    // is closed only after that response was sent: closing it first made the tab ask "who am I?" with
+    // the old cookie before the new one arrived, and it looked signed out.
+    public void CloseConnectionsAfterResponse(HttpContext http, string userId)
+    {
+        ForgetCachedCheck(userId);
+        http.Response.OnCompleted(() =>
+        {
+            connections.CloseAll(userId);
+            return Task.CompletedTask;
+        });
+    }
+
+    private void ForgetCachedCheck(string userId) => cache.Remove(SessionValidationMiddleware.CacheKey(userId));
 }
