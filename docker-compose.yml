@@ -4,8 +4,9 @@
 #   docker compose up -d --build        start or update
 #   docker compose down                 stop (data is kept)
 #   docker compose down -v              stop and delete ALL data (database and photos)
-#   docker compose up -d --wait postgres
-#                                       only the database, for running the API with dotnet run / Rider
+#   docker compose --profile dev up -d --wait postgres mailpit
+#                                       only the database and a test mail server, for running the API
+#                                       with dotnet run / Rider
 
 name: marketplace
 
@@ -22,6 +23,14 @@ x-api-environment: &api-environment
   Ai__ApiKey: ${Ai__ApiKey:-}
   Ai__Model: ${Ai__Model:-}
   Ai__ReasoningEffort: ${Ai__ReasoningEffort-None}
+  # Password reset emails (off without Email__SmtpHost). Links point to SITE_URL.
+  Email__SiteUrl: ${SITE_URL:-http://localhost:${HTTP_PORT:-8080}}
+  Email__SmtpHost: ${Email__SmtpHost:-}
+  Email__SmtpPort: ${Email__SmtpPort:-587}
+  Email__Security: ${Email__Security:-Auto}
+  Email__UserName: ${Email__UserName:-}
+  Email__Password: ${Email__Password:-}
+  Email__From: ${Email__From:-}
 
 services:
   postgres:
@@ -44,6 +53,15 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # Development only (`--profile dev`): catches every email the API sends; read them at http://localhost:8025.
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    profiles: [dev]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
 
   # Runs once before the API: updates the database schema and, with DEMO_DATA=true, creates the
   # test accounts and demo ads. Safe to repeat: existing data is kept.

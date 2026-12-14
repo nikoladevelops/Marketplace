@@ -55,6 +55,7 @@ On phones and tablets:
 - "✨ Fill in with AI": a vision model looks at the photos and fills in the title, description and category. You review the draft before publishing.
 - You choose whether buyers can see your phone number and email. Even then they are masked until a signed-in user clicks "Show contact details".
 - You can delete your account in Settings (with your password). Your profile, ads, photos and messages are removed at once, files included.
+- Forgot your password? The sign-in page sends a reset link by email (valid for one hour, works once). Needs a mail server, see [Deploy to a server](#deploy-to-a-server).
 
 **Moderating**
 - Admin panel: find users by name, email, role or status, see their ads, reports and how many people blocked them, then suspend, delete or change roles.
@@ -180,6 +181,7 @@ The same setup runs in production. On a Linux server with Docker and a domain po
    ```
 
 Optional:
+- Email, for "Forgot your password?": `SITE_URL=https://market.example.com` plus `Email__SmtpHost`, `Email__SmtpPort`, `Email__UserName`, `Email__Password` and `Email__From` from your mail provider (any SMTP service: your host's, Brevo, Postmark, Amazon SES...). Without them the sign-in page says that password reset by email is not set up, and you reset passwords with `user:set-password`.
 - `DataProtection__CertificatePath` and `DataProtection__CertificatePassword` (add them to the `api` service): a `.pfx` certificate that encrypts the cookie signing keys stored in the database.
 - `RateLimits__*`, `Chat__NewConversationsPerDay` and `Challenge__MaxNumber`: see the table under [Configuration](#configuration).
 
@@ -193,7 +195,8 @@ What production gets out of the box: HTTPS with automatic certificates, HTTP/2, 
 - Registration needs a solved proof-of-work challenge: about a second of hashing in the browser, like ALTCHA, without a third-party service. After 3 wrong passwords, logging in needs one too. There is no hard lockout: user names are public, so a lockout would let anyone lock every seller out.
 - Admins cannot suspend, delete or change the roles of themselves or other admins, so one stolen admin account cannot take over the others. Demoting an admin is a server command.
 - After signing in, the app only redirects to paths on this site (no open redirects, also not with the `/\evil.com` backslash trick).
-- Unknown and real accounts answer wrong passwords the same way (same message, the same security check after 3 attempts, a password hash either way), so nobody can find out which emails are registered.
+- Wrong passwords are counted per login as typed, whether an account exists or not, and forgotten after an hour either way: same message, same security check after 3 attempts, a password hash either way. So nobody can find out which emails are registered, or which email belongs to a (public) user name.
+- Password reset by email answers the same for every address and sends the email in the background, so its timing reveals nothing either. Links come from the `SITE_URL` setting, never from the request (a forged `Host` header cannot send people to another site with their token), work for one hour and only once, and end every session of the account. Asking needs the security check, and one mailbox gets at most one email every 5 minutes.
 - A suspended user is signed out by the app at once and can keep browsing as a visitor. A browser still holding the cookie of a deleted account or an ended session is treated as a visitor too (the cookie is removed), so it can always sign in again.
 - User names start and end with a letter or digit, and names that pass for staff (`admin_7`, `Support`, `the.moderator`) are reserved. Emails must look like real addresses (`name@domain.tld`).
 
@@ -203,7 +206,7 @@ What production gets out of the box: HTTPS with automatic certificates, HTTP/2, 
 - An ad's owner can only reply in chat, never write first, so nobody can mass-message sellers. Starting new conversations is limited to 20 a day, and one user can hold at most 10 chat connections.
 - Messages are only sent over REST, so the rate limits always apply; the SignalR hub only pushes events and accepts no calls.
 - Limits that are counted ("20 new conversations a day", "20 unused uploads", "20 ads") take a per-user database lock, so a burst of parallel requests cannot slip past them. The same lock makes edits, deletes and uploads of one seller take turns, so two tabs changing the same ad cannot deadlock or lose a photo.
-- Everything kept in memory has a ceiling: wrong-password counts for unknown logins live in a size-limited cache, so random logins from many addresses cannot fill the server's memory.
+- Everything kept in memory has a ceiling: wrong-password counts live in a size-limited cache, the email queue holds at most 1,000 emails, so random logins from many addresses cannot fill the server's memory.
 - Requests the server cannot read (broken JSON, a word where a number belongs) get a plain 400 with a reason and are not logged as errors, so garbage cannot flood the logs. Something deleted at the very moment another request uses it gives a 409 "please reload", never a 500.
 - Phone numbers and emails are masked until a signed-in user asks for them, and that request is rate limited, so bots cannot collect every seller's number.
 
@@ -255,14 +258,14 @@ For working on the code, run the API and the web app natively and only Postgres 
 You need the **.NET 11 SDK**, **Node 26** and **Docker**. Once, from the repository root:
 
 ```sh
-docker compose up -d --wait postgres   # only the database, on localhost:5433
+docker compose --profile dev up -d --wait postgres mailpit   # database on localhost:5433, test mail at localhost:8025
 cd web && npm install
 ```
 
 Optional: `cp .env.example .env` and fill in the AI settings. The API reads the same `.env`.
 
 **From Rider**: open `Marketplace.slnx`, pick the **API + Web** run configuration (top right) and press ▶. The configurations are shared from the `.run/` folder:
-- **API** starts Postgres first, then runs on http://localhost:5080. On startup it updates the database schema and creates the test accounts.
+- **API** starts Postgres and Mailpit (a test mail server: every email the API sends shows up at http://localhost:8025) first, then runs on http://localhost:5080. On startup it updates the database schema and creates the test accounts.
 - **Web** runs on http://localhost:5173 and opens your browser.
 - **Seed demo ads** adds demo users and 30 ads.
 - **Tests - all** runs the API tests, the web tests and the web checks. Each also exists on its own: **Tests - API**, **Tests - API fuzz** (only the endpoint fuzzer), **Tests - Web**, **Tests - Web (watch)**, **Check - Web (lint, format, types)**.
@@ -328,6 +331,7 @@ Settings are read in this order, later ones win: `appsettings.json` (defaults), 
 | `Chat__NewConversationsPerDay` | New conversations one user may start per day (default 20). |
 | `Challenge__MaxNumber` | Difficulty of the registration and sign-in check (default 100000, about a second in a browser). |
 | `Ai__MaxConcurrentRequests`, `Ai__QueueTimeoutSeconds` | How many AI requests run at once (default 2) and how long others wait (default 20 seconds). |
+| `Email__SmtpHost`, `Email__SmtpPort`, `Email__Security`, `Email__UserName`, `Email__Password`, `Email__From`, `Email__SiteUrl` | The mail server for password reset emails, and the site address the links point to (`SITE_URL` in Docker). In development they point to Mailpit (http://localhost:8025), which keeps every email instead of sending it. |
 
 ## How it fits together
 
@@ -364,16 +368,17 @@ Server data lives in TanStack Query, which caches and deduplicates requests; Sig
 
 ## Known limitations
 
-- **No email.** The site sends no email, so there is no "forgot password" link and addresses are not confirmed. Someone who forgot their password asks the operator, who sets a new one with `user:set-password`. Adding an email service (SMTP or a provider) would enable both.
+- **Email addresses are not confirmed.** Password reset works by email, but a new account can register any address. The same email setup could add confirmation later.
 - **One API instance.** Rate limits, the session check cache and chat connections live in memory. Several instances behind a load balancer need a SignalR backplane (Redis) and shared rate limits.
 - **AI quality depends on the model**, especially in Bulgarian (see above). The drafts are suggestions the seller edits.
 - **Only chats can be reported**, and only when the other person wrote. That keeps false mass reports out, but a scam ad nobody has written about can only be found by an admin.
 
 ## Tests
 
-- **API**: 320+ integration tests (`api/tests`, `dotnet test`). Each test class starts the real API in memory against a real PostgreSQL in Docker (Testcontainers) and calls it over HTTP, like the web app does. They cover authorization between users, Premium users and admins, duplicate accounts, chat rules and blocking, rate limits, uploads with damaged and oversized images, link and invisible-character tricks, prompt-injection answers from the AI, translations, and the production proxy setup.
+- **API**: 330+ integration tests (`api/tests`, `dotnet test`). Each test class starts the real API in memory against a real PostgreSQL in Docker (Testcontainers) and calls it over HTTP, like the web app does. They cover authorization between users, Premium users and admins, duplicate accounts, chat rules and blocking, rate limits, uploads with damaged and oversized images, link and invisible-character tricks, prompt-injection answers from the AI, translations, and the production proxy setup.
 - **Fuzzing**: `EndpointFuzzTests` finds every API endpoint by itself and sends each one hundreds of random and hostile requests (wrong types, huge numbers, invisible characters, broken JSON and files) as a visitor, a seller, a buyer and an admin. No request may cause a server error (`dotnet test --filter-class '*EndpointFuzzTests'`). The demo data is checked too: every seeded ad is saved back through the API by its owner and must pass the same rules as a user's ad.
-- **Web**: 400+ unit tests (`npm run test:run`): formatting, error handling, the photo viewer's zoom maths, URL filter parsing, safe redirects, the security check's SHA-256 (also without WebCrypto, for phones on plain HTTP), and that every English text has a Bulgarian one with the same placeholders. Plus strict TypeScript and lint checks.
+- **Browsers**: the main journeys (register, publish with a photo, chat, password change and reset by email through Mailpit, language and theme) and a layout check of every page at 280 to 1280 px were run in Chromium, Firefox and WebKit (Safari's engine) with Playwright.
+- **Web**: 430+ unit tests (`npm run test:run`): formatting, error handling, the photo viewer's zoom maths, URL filter parsing, safe redirects, the security check's SHA-256 (also without WebCrypto, for phones on plain HTTP), and that every English text has a Bulgarian one with the same placeholders. Plus strict TypeScript and lint checks.
 
 ## Troubleshooting
 
@@ -385,6 +390,8 @@ Server data lives in TanStack Query, which caches and deduplicates requests; Sig
 | "✨ Fill in with AI" says the AI is not configured | Set `Ai__Model` in `.env` (see [AI listing drafts](#ai-listing-drafts)) and run `./setup.sh` |
 | The AI button times out in Docker | LM Studio must have **Serve on Local Network** on: the container cannot reach `localhost` of your machine |
 | Tests fail to start | They need Docker running (Testcontainers starts a PostgreSQL container) |
+| "Forgot your password?" says email is not set up | Set the `Email__*` settings and `SITE_URL` in `.env` (see [Deploy to a server](#deploy-to-a-server)). In development, start Mailpit: `docker compose --profile dev up -d mailpit` |
+| No reset email arrives | Look at the API log: "Could not send" means the mail server refused (check host, port, user name and password). Also check the spam folder |
 
 ## Demo data
 
