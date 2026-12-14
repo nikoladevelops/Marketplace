@@ -1,0 +1,8 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Tests - all" type="CompoundRunConfigurationType">
+    <toRun name="Tests - API" type="ShConfigurationType" />
+    <toRun name="Tests - Web" type="js.build_tools.npm" />
+    <toRun name="Check - Web (lint, format, types)" type="ShConfigurationType" />
+    <method v="2" />
+  </configuration>
+</component>
