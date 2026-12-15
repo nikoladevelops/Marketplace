@@ -3,6 +3,9 @@
 ###############################################################################
 * text=auto
 
+# Shell scripts keep LF line endings on Windows too, so ./setup.sh also runs from Git Bash and WSL.
+*.sh text eol=lf
+
 ###############################################################################
 # Set default behavior for command prompt diff.
 #

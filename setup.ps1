@@ -16,9 +16,17 @@ Write-Host 'Building and starting. The first run downloads images and demo photo
 docker compose up -d --build --wait
 if ($LASTEXITCODE -ne 0) { throw 'docker compose failed, see the messages above.' }
 
-# A setting from the environment (it wins, like in docker compose), otherwise from .env.
+# A setting from the environment (it wins, like in docker compose), otherwise from .env, read the way
+# docker compose reads it: quotes around the value are removed, and in a value without quotes " #"
+# starts a comment ("DEMO_DATA=false   # no test accounts" is false).
 $settings = @{}
-Get-Content .env | Where-Object { $_ -match '^\s*([A-Za-z_]+)=(.*)$' } | ForEach-Object { $settings[$Matches[1]] = $Matches[2].Trim() }
+Get-Content .env | Where-Object { $_ -match '^\s*([A-Za-z_]+)=(.*)$' } | ForEach-Object {
+    $name = $Matches[1]
+    $value = $Matches[2].Trim()
+    if ($value -match '^"([^"]*)"' -or $value -match "^'([^']*)'") { $value = $Matches[1] }
+    else { $value = ($value -replace '\s#.*$', '').Trim() }
+    $settings[$name] = $value
+}
 function Setting($name, $default) {
     $value = [Environment]::GetEnvironmentVariable($name)
     if (-not $value) { $value = $settings[$name] }

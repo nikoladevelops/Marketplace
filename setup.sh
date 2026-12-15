@@ -18,9 +18,18 @@ fi
 echo "Building and starting. The first run downloads images and demo photos: a few minutes."
 docker compose up -d --build --wait
 
-# A setting from the environment (it wins, like in docker compose), otherwise from .env.
+# A setting from the environment (it wins, like in docker compose), otherwise from .env, read the way
+# docker compose reads it: quotes around the value are removed, and in a value without quotes " #"
+# starts a comment ("DEMO_DATA=false   # no test accounts" is false).
 setting() {
-  printenv "$1" || { grep -E "^$1=" .env | tail -n 1 | cut -d= -f2- | tr -d '\r'; } || true
+  printenv "$1" && return
+  value=$(grep -E "^[[:space:]]*$1=" .env | tail -n 1 | cut -d= -f2- | tr -d '\r') || true
+  case "$value" in
+    \"*) value=${value#\"}; value=${value%%\"*} ;;
+    \'*) value=${value#\'}; value=${value%%\'*} ;;
+    *) value=$(printf '%s' "$value" | sed -e 's/[[:space:]]#.*$//' -e 's/[[:space:]]*$//') ;;
+  esac
+  printf '%s\n' "$value"
 }
 
 site=$(setting SITE_ADDRESS)

@@ -10,6 +10,12 @@
 
 name: marketplace
 
+# Every line of .env also reaches the API, so any API setting (RateLimits__AuthPerMinute,
+# Chat__NewConversationsPerDay, ...) can be set there. The settings below win over .env.
+x-api-env-file: &api-env-file
+  - path: .env
+    required: false
+
 # Settings shared by the API and the one-shot setup container.
 x-api-environment: &api-environment
   ASPNETCORE_ENVIRONMENT: Production
@@ -69,6 +75,7 @@ services:
     build: ./api
     image: marketplace-api
     command: ["setup"]
+    env_file: *api-env-file
     environment: *api-environment
     volumes:
       - uploads:/data/uploads
@@ -81,6 +88,7 @@ services:
     build: ./api
     image: marketplace-api
     restart: unless-stopped
+    env_file: *api-env-file
     environment: *api-environment
     volumes:
       - uploads:/data/uploads
