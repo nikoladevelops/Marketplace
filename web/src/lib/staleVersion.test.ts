@@ -11,7 +11,8 @@ function setup(start: number) {
     target.dispatchEvent(event);
     return event;
   };
-  return { reload, fail, later: (ms: number) => (time += ms) };
+  const leave = () => target.dispatchEvent(new Event('beforeunload'));
+  return { reload, fail, leave, later: (ms: number) => (time += ms) };
 }
 
 describe('reloadOnStaleVersion', () => {
@@ -42,6 +43,29 @@ describe('reloadOnStaleVersion', () => {
 
     expect(reload).toHaveBeenCalledTimes(1);
     expect(second.defaultPrevented).toBe(false); // the error page shows instead
+  });
+
+  // Firefox cancels the page code still downloading when the visitor goes to another address. A reload
+  // then would cancel their navigation and keep them here. The failure counts as handled, so the router
+  // does not reload either.
+  it('does not reload while the visitor is leaving the page', () => {
+    const { reload, fail, leave } = setup(4_000_000);
+    leave();
+
+    const event = fail();
+
+    expect(reload).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('reloads again after a leave that was called off', () => {
+    const { reload, fail, leave, later } = setup(5_000_000);
+    leave();
+    later(6_000);
+
+    fail();
+
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   // Without storage the last reload cannot be remembered: an endless reload loop would be possible.
