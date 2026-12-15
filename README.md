@@ -12,13 +12,13 @@ A second-hand marketplace (classifieds) web app for people selling things in the
 
 ![Marketplace home page: search, category filters and ad cards](docs/screenshots/home.jpg)
 
-**Contents:** [Why it exists](#why-it-exists) · [Screenshots](#screenshots) · [Features](#features) · [Tech stack](#tech-stack) · [Quick start](#quick-start) · [AI listing drafts](#ai-listing-drafts) · [Deploy](#deploy-to-a-server) · [Protections](#protections) · [Development](#development) · [Tests](#tests) · [Troubleshooting](#troubleshooting)
+**Contents:** [Why it exists](#why-it-exists) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Settings and example .env files](#settings-and-example-env-files) · [Features](#features) · [Tech stack](#tech-stack) · [AI listing drafts](#ai-listing-drafts) · [Deploy](#deploy-to-a-server) · [Protections](#protections) · [Performance](#performance) · [Development](#development) · [How it fits together](#how-it-fits-together) · [Known limitations](#known-limitations) · [Tests](#tests) · [Troubleshooting](#troubleshooting) · [Demo data](#demo-data)
 
 ## Why it exists
 
 Selling a used camera or sofa should take a minute, not an evening. Most of that time goes into writing the listing and answering the same questions from strangers, some of them scammers or bots. This app keeps the selling part short (photos in, draft listing out) and puts the safety work on the server: rate limits, bot checks, link and contact filtering, hidden phone numbers and fast moderation tools.
 
-It is also a complete, production-style reference project: a .NET 11 REST API, a React 19 app, real-time chat, a local AI model, 290+ integration tests against a real database, 400+ web unit tests, and a one-command Docker setup.
+It is also a complete, production-style reference project: a .NET 11 REST API, a React 19 app, real-time chat, a local AI model, 330+ API integration tests against a real database, 430+ web unit tests, and a one-command Docker setup.
 
 ## Screenshots
 
@@ -40,6 +40,88 @@ On phones and tablets:
 | ![Home on a phone](docs/screenshots/mobile-home.jpg) | ![Filters on a phone, dark theme](docs/screenshots/mobile-filters.jpg) | ![Ad on a phone, in Bulgarian](docs/screenshots/mobile-ad.jpg) | ![Chat on a phone](docs/screenshots/mobile-chat.jpg) |
 
 <img src="docs/screenshots/tablet.jpg" alt="Home page on a tablet" width="420">
+
+## Quick start
+
+You need **[Docker](https://docs.docker.com/get-docker/)** (Docker Desktop on Windows and macOS, Docker Engine with the Compose plugin on Linux) and **git**. Nothing else: .NET, Node and PostgreSQL all run inside containers.
+
+```sh
+git clone https://github.com/nikoladevelops/Marketplace.git
+cd Marketplace
+./setup.sh          # Windows (PowerShell): .\setup.ps1
+```
+
+`setup.sh` creates `.env` from [`.env.example`](.env.example) the first time, builds and starts the containers, waits until every one of them is healthy and prints the address. The first run takes a few minutes: it downloads the base images, creates the database, the test accounts and 30 demo ads with real photos. Later runs take seconds and keep your data.
+
+Prefer to run the commands yourself? This is all the script does:
+
+```sh
+cp .env.example .env
+docker compose up -d --build --wait
+```
+
+Then open **http://localhost:8080** and sign in:
+
+| User      | Password    | What it can do                                  |
+| --------- | ----------- | ----------------------------------------------- |
+| `seller`  | `Passw0rd!` | A normal user: up to 20 ads, chat, block, report |
+| `premium` | `Passw0rd!` | Like seller, with up to 40 ads                   |
+| `admin`   | `Passw0rd!` | Everything, plus the admin panel                 |
+
+The demo sellers (`demo_maria`, `demo_georgi`, ...) use the same password, so you can also chat from both sides: sign in as a buyer in one browser and as the seller in a private window.
+
+| Task | Command |
+| --- | --- |
+| Stop (data is kept) | `docker compose down` |
+| Start again, or update after a `git pull` | `./setup.sh` |
+| Delete everything (database and photos) | `docker compose down -v` |
+| See the logs | `docker compose logs -f api` |
+
+## Settings and example .env files
+
+All settings live in one file, `.env`, in the repository root (`./setup.sh` creates it from [`.env.example`](.env.example), which explains every line). Every setting is optional. After a change, run `./setup.sh` again.
+
+**Just trying it on your computer:** nothing to change. The defaults give you http://localhost:8080 with demo data.
+
+**AI listing drafts with LM Studio on this computer** (free, nothing leaves your machine). Set these three lines in `.env`, then follow the [LM Studio steps](#ai-listing-drafts):
+
+```sh
+Ai__Endpoint=http://localhost:1234/v1
+Ai__ApiKey=lm-studio
+Ai__Model=google/gemma-4-e4b
+```
+
+**AI listing drafts with a hosted model** (OpenRouter here; OpenAI and other OpenAI-compatible services work the same way):
+
+```sh
+Ai__Endpoint=https://openrouter.ai/api/v1
+Ai__ApiKey=sk-or-v1-your-key-here
+Ai__Model=google/gemini-2.5-flash
+# Only if the provider rejects the "no thinking" setting:
+# Ai__ReasoningEffort=
+```
+
+**A real server with your own domain** (HTTPS, no demo accounts, password reset by email). A complete `.env`; replace the example values:
+
+```sh
+SITE_ADDRESS=market.example.com      # your domain; Caddy gets a free HTTPS certificate for it
+SITE_URL=https://market.example.com  # the address in password reset emails
+HTTP_PORT=80
+HTTPS_PORT=443
+DEMO_DATA=false                      # no test accounts with a known password
+POSTGRES_PASSWORD=paste-the-output-of-openssl-rand-hex-24   # set it before the first start
+
+# Password reset emails, from any SMTP service (your host's, Brevo, Postmark, Amazon SES...)
+Email__SmtpHost=smtp.example.com
+Email__SmtpPort=587
+Email__UserName=no-reply@market.example.com
+Email__Password=your-smtp-password
+Email__From=Marketplace <no-reply@market.example.com>
+```
+
+Then follow [Deploy to a server](#deploy-to-a-server). The ports, the database password and the advanced settings are all described in [`.env.example`](.env.example) and under [Configuration](#configuration).
+
+A value with `$`, ` #` or quotes in it (a mail password, say) goes in single quotes: `Email__Password='pa$word #1'`. Without them Docker Compose reads `$word` as a variable and ` #1` as a comment, and the password arrives as `pa`.
 
 ## Features
 
@@ -91,47 +173,6 @@ On phones and tablets:
 | Active ads | | 20 | 40 | 40 |
 | Admin panel: users, roles, suspensions, reports | | | | ✓ |
 
-## Quick start
-
-You only need [Docker](https://docs.docker.com/get-docker/).
-
-```sh
-git clone <this repository> marketplace
-cd marketplace
-./setup.sh          # Windows: .\setup.ps1
-```
-
-The first run takes a few minutes: it builds the images, creates the database, the test accounts and 30 demo ads with real photos. Then open **http://localhost:8080** and sign in:
-
-| User      | Password    | What it can do                                  |
-| --------- | ----------- | ----------------------------------------------- |
-| `seller`  | `Passw0rd!` | A normal user: up to 20 ads, chat, block, report |
-| `premium` | `Passw0rd!` | Like seller, with up to 40 ads                   |
-| `admin`   | `Passw0rd!` | Everything, plus the admin panel                 |
-
-The demo sellers (`demo_maria`, `demo_georgi`, ...) use the same password, so you can also chat from both sides.
-
-| Task | Command |
-| --- | --- |
-| Stop (data is kept) | `docker compose down` |
-| Start again, or update after a `git pull` | `./setup.sh` |
-| Delete everything (database and photos) | `docker compose down -v` |
-| See the logs | `docker compose logs -f api` |
-
-### Settings
-
-`./setup.sh` copies [`.env.example`](.env.example) to `.env` the first time. Every setting is optional and explained in that file. The ones you are most likely to change:
-
-```sh
-HTTP_PORT=8080                # the port in http://localhost:8080
-SITE_ADDRESS=:80              # your domain on a real server (see "Deploy to a server")
-DEMO_DATA=true                # test accounts and demo ads; false on a real server
-POSTGRES_PASSWORD=marketplace_dev
-Ai__Model=                    # e.g. google/gemma-4-e4b to turn on AI drafts
-```
-
-Change `.env`, then run `./setup.sh` again.
-
 ## AI listing drafts
 
 The "✨ Fill in with AI" button works with any OpenAI-compatible server: [LM Studio](https://lmstudio.ai) on your own machine, OpenRouter, OpenAI and others. Without a model configured, the button answers "not configured" and everything else works as usual.
@@ -140,12 +181,12 @@ The "✨ Fill in with AI" button works with any OpenAI-compatible server: [LM St
 
 1. Download a vision model, for example **Gemma 4 E4B** (`google/gemma-4-e4b`), and load it.
 2. Start the server in the Developer tab. For Docker, also turn on **Serve on Local Network**: the API container reaches your machine as `host.docker.internal`, not as `localhost`.
-3. In `.env` set `Ai__Model=google/gemma-4-e4b` (the exact id LM Studio shows) and run `./setup.sh`.
+3. In `.env` set `Ai__Model=google/gemma-4-e4b` (the exact id LM Studio shows) and run `./setup.sh`. Keep `Ai__Endpoint=http://localhost:1234/v1` as it is: inside Docker the API turns `localhost` into `host.docker.internal` by itself, so the same `.env` works with and without Docker.
 
-The `.env` example also shows the settings for OpenRouter.
+For OpenRouter or another hosted service, see the [example .env files](#settings-and-example-env-files).
 
 How it behaves with Gemma 4 E4B:
-- About 7 seconds for a draft in either language on the development machine.
+- About 7 to 11 seconds for a draft in either language on the development machine (a laptop without a dedicated graphics card).
 - The category is nearly always right, and it can only be one of the existing categories: the answer is forced into a JSON schema.
 - The model's hidden "thinking" is turned off (`Ai__ReasoningEffort=None`). Otherwise it spends its whole answer budget thinking and the listing is cut off.
 - A local model handles only a couple of requests at a time, so at most `Ai__MaxConcurrentRequests` (default 2) run at once. Others wait up to 20 seconds and then get a friendly "busy, try again".
@@ -164,26 +205,19 @@ Ads written by people stay in the language they were written in; only the interf
 
 ## Deploy to a server
 
-The same setup runs in production. On a Linux server with Docker and a domain pointing to it:
+The same setup runs in production. On a Linux server with Docker, a domain pointing to it and ports 80 and 443 open:
 
-1. In `.env`:
-   ```sh
-   SITE_ADDRESS=market.example.com   # Caddy gets and renews a free HTTPS certificate by itself
-   HTTP_PORT=80
-   HTTPS_PORT=443
-   DEMO_DATA=false                    # no test accounts with a known password
-   POSTGRES_PASSWORD=<a long random password>   # before the first start: it is set when the database is created
-   ```
-2. Run `./setup.sh`.
+1. Clone the repository, copy `.env.example` to `.env` and fill it in like the [real server example](#settings-and-example-env-files). Create the database password with `openssl rand -hex 24` before the first start: it is set when the database is created, and changing it later in `.env` alone locks the API out.
+2. Run `./setup.sh`. Caddy gets the HTTPS certificate when it starts and renews it by itself.
 3. Create your admin account:
    ```sh
-   docker compose run --rm api user:create --username you --email you@example.com --password '<a strong password>' --role Admin
+   docker compose run --rm api user:create --username you --email you@example.com --password 'Choose-a-str0ng-one!' --role Admin
    ```
 
 Optional:
-- Email, for "Forgot your password?": `SITE_URL=https://market.example.com` plus `Email__SmtpHost`, `Email__SmtpPort`, `Email__UserName`, `Email__Password` and `Email__From` from your mail provider (any SMTP service: your host's, Brevo, Postmark, Amazon SES...). Without them the sign-in page says that password reset by email is not set up, and you reset passwords with `user:set-password`.
-- `DataProtection__CertificatePath` and `DataProtection__CertificatePassword` (add them to the `api` service): a `.pfx` certificate that encrypts the cookie signing keys stored in the database.
-- `RateLimits__*`, `Chat__NewConversationsPerDay` and `Challenge__MaxNumber`: see the table under [Configuration](#configuration).
+- Without the `Email__*` settings the sign-in page says that password reset by email is not set up, and you reset passwords with `docker compose run --rm api user:set-password --user anna --password 'N3w-password!'`.
+- `DataProtection__CertificatePath` and `DataProtection__CertificatePassword`: a `.pfx` certificate that encrypts the cookie signing keys stored in the database. Mount the file into the `api` service (`volumes:` in `docker-compose.yml`) and put both settings in `.env`.
+- `RateLimits__*`, `Chat__NewConversationsPerDay`, `Challenge__MaxNumber` and the AI queue settings: put them in `.env`, see the table under [Configuration](#configuration).
 
 What production gets out of the box: HTTPS with automatic certificates, HTTP/2, compression, security headers and a strict Content Security Policy (Caddy), a non-root API container, health checks on every container, automatic restarts, and database migrations applied on every start.
 
@@ -195,7 +229,7 @@ What production gets out of the box: HTTPS with automatic certificates, HTTP/2, 
 - Registration needs a solved proof-of-work challenge: about a second of hashing in the browser, like ALTCHA, without a third-party service. After 3 wrong passwords, logging in needs one too. There is no hard lockout: user names are public, so a lockout would let anyone lock every seller out.
 - Admins cannot suspend, delete or change the roles of themselves or other admins, so one stolen admin account cannot take over the others. Demoting an admin is a server command.
 - After signing in, the app only redirects to paths on this site (no open redirects, also not with the `/\evil.com` backslash trick).
-- Wrong passwords are counted per login as typed, whether an account exists or not, and forgotten after an hour either way: same message, same security check after 3 attempts, a password hash either way. So nobody can find out which emails are registered, or which email belongs to a (public) user name.
+- Wrong passwords are counted per login as typed, whether an account exists or not, and forgotten after an hour either way: same message, same security check after 3 attempts, a password hash either way. A suspended account only says so when the password is right. So nobody can find out which emails are registered, or which email belongs to a (public) user name.
 - Password reset by email answers the same for every address and sends the email in the background, so its timing reveals nothing either. Links come from the `SITE_URL` setting, never from the request (a forged `Host` header cannot send people to another site with their token), work for one hour and only once, and end every session of the account. Asking needs the security check, and one mailbox gets at most one email every 5 minutes.
 - A suspended user is signed out by the app at once and can keep browsing as a visitor. A browser still holding the cookie of a deleted account or an ended session is treated as a visitor too (the cookie is removed), so it can always sign in again.
 - User names start and end with a letter or digit, and names that pass for staff (`admin_7`, `Support`, `the.moderator`) are reserved. Emails must look like real addresses (`name@domain.tld`).
@@ -323,6 +357,8 @@ Web (`cd web`):
 
 Settings are read in this order, later ones win: `appsettings.json` (defaults), `appsettings.Development.json` (local database and test accounts), `.env` at the repository root (git-ignored), real environment variables. A nested setting such as `Ai:Model` is written `Ai__Model` in `.env`.
 
+In Docker, `docker-compose.yml` hands every line of `.env` to the API as well. Only the settings it sets itself win over `.env`: the database connection (built from `POSTGRES_PASSWORD`), the demo data switches, the email link address (`SITE_URL`) and the proxy network.
+
 | Setting | What it does |
 | --- | --- |
 | `ReverseProxy__TrustedNetworks__0` | The network of your reverse proxy. Only its `X-Forwarded-For` header is believed. Docker Compose sets it for Caddy. |
@@ -384,6 +420,7 @@ Server data lives in TanStack Query, which caches and deduplicates requests; Sig
 
 | Problem | Fix |
 | --- | --- |
+| Windows: "running scripts is disabled on this system" | PowerShell blocks scripts by default. Run `powershell -ExecutionPolicy Bypass -File .\setup.ps1` instead (it allows this one run only) |
 | Port 8080 is already in use | Set `HTTP_PORT` in `.env`, then `./setup.sh` |
 | Port 5433 is already in use (development) | Set `POSTGRES_PORT` in `.env`, and the same port in `ConnectionStrings__Marketplace=Host=localhost;Port=<port>;Database=marketplace;Username=marketplace;Password=marketplace_dev` in `.env` |
 | Demo ads show old or wrong photos after an update | The demo data is only created once. Start fresh with `docker compose down -v && ./setup.sh`, or natively `dotnet run -- db:reset --force` and then `dotnet run -- seed:demo` |
