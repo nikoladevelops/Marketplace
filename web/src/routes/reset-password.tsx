@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useResetPassword } from '@/api/generated/endpoints/auth/auth';
 import { Button, Card, ErrorBox, Field, Input } from '@/components/ui';
+import { useForgetUser } from '@/lib/auth';
 import { formErrors } from '@/lib/forms';
 import { limits } from '@/lib/limits';
 import { usePageTitle } from '@/lib/title';
@@ -23,6 +24,7 @@ function ResetPassword() {
   const { email, token } = Route.useSearch();
   const navigate = useNavigate();
   const reset = useResetPassword();
+  const forgetUser = useForgetUser();
   const [form, setForm] = useState({ password: '', repeat: '' });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -36,6 +38,9 @@ function ResetPassword() {
     try {
       await reset.mutateAsync({ data: { email, token, newPassword: form.password } });
       // Every session of the account has ended, this one too: sign in with the new password.
+      // Forgotten here first: a user still cached as signed in would make the sign-in page send
+      // them on to the home page, still looking signed in.
+      forgetUser();
       await navigate({ to: '/login', search: { redirect: undefined, changed: true } });
     } catch (err) {
       setErrors(formErrors(err, 'token', ['newPassword']));
