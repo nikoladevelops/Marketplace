@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Marketplace.Api.Domain;
+using Marketplace.Api.Features.Auth;
 using Marketplace.Api.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
@@ -208,6 +209,28 @@ public sealed class AuthTests(ApiFactory factory) : IClassFixture<ApiFactory>
 
         response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         (await response.ProblemCodeAsync()).ShouldBe("account_banned");
+    }
+
+    // "Suspended" is only for the right password. Otherwise anyone could type an email with any password
+    // and learn that it belongs to an account (a suspended one), and guesses would never need the check.
+    [Fact]
+    public async Task A_wrong_password_on_a_suspended_account_looks_like_any_wrong_password()
+    {
+        TestUser user = await factory.CreateUserAsync();
+        await BanAsync(user.Id);
+        HttpClient client = factory.CreateClient();
+
+        for (int i = 0; i < AuthEndpoints.FailedLoginsBeforeChallenge; i++)
+        {
+            var wrong = await client.PostAsJsonAsync("/api/auth/login", new { login = user.Email, password = "Wrong-password-1" });
+
+            wrong.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+            (await wrong.ProblemCodeAsync()).ShouldBe("invalid_credentials");
+        }
+
+        var next = await client.PostAsJsonAsync("/api/auth/login", new { login = user.Email, password = "Wrong-password-1" });
+
+        next.StatusCode.ShouldBe((HttpStatusCode)428);
     }
 
     [Fact]

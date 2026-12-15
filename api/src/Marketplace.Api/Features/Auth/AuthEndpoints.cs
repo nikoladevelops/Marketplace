@@ -149,9 +149,11 @@ public static class AuthEndpoints
             return TypedResults.Empty;
         }
 
-        if (result.IsNotAllowed)
+        // AppSignInManager.CanSignInAsync said no: the account is banned. Identity asks that before it
+        // looks at the password, so the password is checked here: "suspended" for any password would
+        // tell anyone who types an email that it is registered.
+        if (result.IsNotAllowed && await users.CheckPasswordAsync(user, request.Password))
         {
-            // AppSignInManager.CanSignInAsync said no: the account is banned.
             return Problems.Forbidden(SessionValidationMiddleware.BannedErrorCode, "This account has been suspended.");
         }
 
